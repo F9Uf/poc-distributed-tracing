@@ -33,7 +33,8 @@
     "startTime": "2026-11-27T16:37:38.684077316Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": "cust-1"
   },
   {
     "serviceName": "order-service",
@@ -51,7 +52,8 @@
     "startTime": "2026-11-27T16:37:38.689276703Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": "cust-1"
   },
   {
     "serviceName": "order-service",

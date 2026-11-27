@@ -11,6 +11,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 . lib/spans.sh
+. lib/opensearch.sh
 
 BASE_URL=${BASE_URL:-http://localhost:${ORDER_SERVICE_PORT:-8080}}
 OS=${OPENSEARCH_URL:-http://localhost:${OPENSEARCH_PORT:-9200}}
@@ -18,7 +19,7 @@ PSQL_CMD=${PSQL_CMD:-${COMPOSE:-docker compose} exec -T postgres psql -U orders 
 TIMEOUT=${VERIFY_TIMEOUT:-300}
 INTERVAL=${VERIFY_INTERVAL:-3}
 
-tsv=$(mktemp); trap 'rm -f "$tsv"' EXIT
+tsv=$(mktemp); FATAL_FILE=$(mktemp); export FATAL_FILE; trap 'rm -f "$tsv" "$FATAL_FILE"' EXIT
 SCENARIOS_OUT=$tsv BASE_URL=$BASE_URL ./scenarios.sh || exit 1
 echo
 
@@ -26,15 +27,18 @@ echo
 expected_http()   { case $1 in happy|poison|flaky) echo 201;; out_of_stock) echo 409;; declined) echo 402;; timeout) echo 504;; esac; }
 expected_row()    { case $1 in happy|flaky) echo CONFIRMED;; out_of_stock|declined|timeout) echo FAILED;; poison) echo "";; esac; }
 
-os_post() { curl -fsS -m 20 "$OS/$1/_search" -H 'content-type: application/json' -d "$2"; }
-
+# A missing index is "no data yet"; an unreachable or erroring OpenSearch is
+# fatal (recorded in $FATAL_FILE, checked by the polling loop).
 spans_for() { # trace_id -> JSON array of span documents
-  os_post 'otel-v1-apm-span-*' "{\"size\":500,\"query\":{\"term\":{\"traceId\":\"$1\"}},\"sort\":[{\"startTime\":\"asc\"}]}" 2>/dev/null |
-    jq -c '[.hits.hits[]._source | {serviceName,name,kind,startTime,"status.code","span.attributes.error@type","span.attributes.messaging@destination@name"}]' 2>/dev/null || echo '[]'
+  local out
+  out=$(os_search "$OS" 'otel-v1-apm-span-*' "{\"size\":500,\"query\":{\"term\":{\"traceId\":\"$1\"}},\"sort\":[{\"startTime\":\"asc\"}]}" 2>/dev/null) || { echo '[]'; return; }
+  jq -c '[.hits.hits[]._source | {serviceName,name,kind,startTime,"status.code","span.attributes.error@type","span.attributes.messaging@destination@name","span.attributes.customer@id"}]' <<<"$out" 2>/dev/null ||
+    { os_fatal "unexpected span search response from OpenSearch: $(head -c 200 <<<"$out")"; echo '[]'; }
 }
 log_count() { # trace_id
-  os_post 'otel-logs' "{\"size\":0,\"track_total_hits\":true,\"query\":{\"term\":{\"traceId\":\"$1\"}}}" 2>/dev/null |
-    jq -r '.hits.total.value // 0' 2>/dev/null || echo 0
+  local out
+  out=$(os_search "$OS" 'otel-logs' "{\"size\":0,\"track_total_hits\":true,\"query\":{\"term\":{\"traceId\":\"$1\"}}}" 2>/dev/null) || { echo 0; return; }
+  jq -r '.hits.total.value // 0' <<<"$out" 2>/dev/null || { os_fatal "unexpected log search response from OpenSearch: $(head -c 200 <<<"$out")"; echo 0; }
 }
 db_status() { # order_id trace_id -> status of the matching row, or empty
   local out
@@ -60,8 +64,16 @@ deadline=$(( $(date +%s) + TIMEOUT ))
 fails=0
 echo "Verifying (waiting up to ${TIMEOUT}s for ingestion)..."
 while IFS=$'\t' read -r name status trace order; do
+  # ids are interpolated into SQL and queries: refuse anything but the expected formats
+  if ! is_trace_id "$trace"; then
+    fails=$((fails + 1)); printf 'FAIL  %-14s trace_id=%s\n        invalid trace_id (want 32 hex characters)\n' "$name" "$trace"; continue
+  fi
+  if ! is_uuid "$order"; then
+    fails=$((fails + 1)); printf 'FAIL  %-14s trace_id=%s\n        invalid order_id %s (want a UUID)\n' "$name" "$trace" "$order"; continue
+  fi
   while :; do
     out=$(problems "$name" "$status" "$trace" "$order")
+    [ -s "$FATAL_FILE" ] && { echo "verify: aborting, $(cat "$FATAL_FILE")" >&2; exit 2; }
     [ -z "$out" ] && break
     [ "$(date +%s)" -ge "$deadline" ] && break
     sleep "$INTERVAL"
