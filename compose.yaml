@@ -22,9 +22,28 @@ services:
     environment:
       <<: *otel-env
       PORT: "8080"
+      INVENTORY_URL: http://inventory-service:8081
     ports: ["${ORDER_SERVICE_PORT:-8080}:8080"]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      collector-ready: { condition: service_completed_successfully }
+      inventory-service: { condition: service_healthy }
+
+  inventory-service:
+    <<: *go-service
+    build:
+      context: .
+      args: { SERVICE: inventory }
+    environment:
+      <<: *otel-env
+      PORT: "8081"
+    ports: ["${INVENTORY_SERVICE_PORT:-8081}:8081"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/healthz >/dev/null || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 10
