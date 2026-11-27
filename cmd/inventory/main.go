@@ -11,6 +11,7 @@ import (
 
 	"github.com/F9Uf/poc-distributed-tracing/internal/inventory"
 	"github.com/F9Uf/poc-distributed-tracing/internal/inventory/memstock"
+	"github.com/F9Uf/poc-distributed-tracing/internal/platform/env"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/httpserver"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/telemetry"
 )
@@ -47,16 +48,9 @@ func run() error {
 		"SKU-001":  1000, // ample stock
 		"SKU-RARE": 1,    // out of stock after one unit
 	}))
-	addr := ":" + envOr("PORT", "8081")
+	addr := ":" + env.Or("PORT", "8081")
 	slog.Info("starting", "service", serviceName, "addr", addr)
 	err = httpserver.Run(ctx, newRouter(svc, nil), addr)
 	slog.Info("stopped, flushing telemetry", "service", serviceName)
 	return err
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }

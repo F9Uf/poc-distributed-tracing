@@ -1,8 +1,11 @@
 package order_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/F9Uf/poc-distributed-tracing/internal/order"
@@ -217,5 +220,40 @@ func TestPlaceOrderKeepsDomainErrorWhenFailureEventPublishFails(t *testing.T) {
 	_, err := svc.PlaceOrder(context.Background(), validRequest)
 	if !errors.Is(err, order.ErrOutOfStock) {
 		t.Errorf("err = %v, want ErrOutOfStock", err)
+	}
+}
+
+type failingRelease struct{ fakeInventory }
+
+func (failingRelease) Release(context.Context, string) error { return errors.New("release boom") }
+
+type failingEvents struct{}
+
+func (failingEvents) PublishOrderEvent(context.Context, order.Event) error {
+	return errors.New("publish boom")
+}
+
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &buf
+}
+
+func TestPlaceOrderLogsFailedReleaseAndFailedPublishWithoutChangingResult(t *testing.T) {
+	buf := captureLogs(t)
+	svc := order.NewService(&failingRelease{}, &fakePayment{chargeErr: order.ErrPaymentDeclined}, failingEvents{}, testTracer)
+
+	_, err := svc.PlaceOrder(context.Background(), validRequest)
+	if !errors.Is(err, order.ErrPaymentDeclined) {
+		t.Fatalf("err = %v, want ErrPaymentDeclined", err)
+	}
+	logs := buf.String()
+	for _, want := range []string{"release boom", "publish boom"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("logs lack %q:\n%s", want, logs)
+		}
 	}
 }

@@ -3,7 +3,8 @@
 #
 # A span expectation is "service|name-regex|status|attr" where
 #   status: any | ok | error
-#   attr:   optional "error.type=<value>" or "messaging.destination=<value>"
+#   attr:   optional "error.type=<value>", "messaging.destination=<value>"
+#           or "customer.id=<value>"
 
 # missing_spans SPANS_JSON < expectations (one per line; see expect_*)
 # Prints one line per expectation that no span satisfies (empty = all met).
@@ -17,6 +18,7 @@ missing_spans() {
     case "$attr" in
       error.type=*) akey='span.attributes.error@type'; aval=${attr#*=} ;;
       messaging.destination=*) akey='span.attributes.messaging@destination@name'; aval=${attr#*=} ;;
+      customer.id=*) akey='span.attributes.customer@id'; aval=${attr#*=} ;;
     esac
     jq -e --arg svc "$svc" --arg name "$name" --arg st "${status:-any}" --arg akey "$akey" --arg aval "$aval" '
       any(.[];
@@ -34,7 +36,7 @@ missing_spans() {
 expect_happy() {
   printf '%s\n' \
     'order-service|^place order$|ok' \
-    'inventory-service|^POST /inventory/reserve$|ok' \
+    'inventory-service|^POST /inventory/reserve$|ok|customer.id=cust-1' \
     'payment-service|^POST /payments/charge$|ok' \
     'order-consumer|^process order.events$|ok' \
     'order-consumer|^INSERT|ok' \

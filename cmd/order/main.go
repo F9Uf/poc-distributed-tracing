@@ -15,6 +15,7 @@ import (
 	"github.com/F9Uf/poc-distributed-tracing/internal/order/httpinventory"
 	"github.com/F9Uf/poc-distributed-tracing/internal/order/httppayment"
 	"github.com/F9Uf/poc-distributed-tracing/internal/order/kafkaevents"
+	"github.com/F9Uf/poc-distributed-tracing/internal/platform/env"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/httpserver"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/messaging/kafka"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/telemetry"
@@ -48,25 +49,18 @@ func run() error {
 		}
 	}()
 
-	addr := ":" + envOr("PORT", "8080")
+	addr := ":" + env.Or("PORT", "8080")
 	slog.Info("starting", "service", serviceName, "addr", addr)
-	inventory := httpinventory.New(envOr("INVENTORY_URL", "http://localhost:8081"))
-	payment := httppayment.New(envOr("PAYMENT_URL", "http://localhost:8082"))
+	inventory := httpinventory.New(env.Or("INVENTORY_URL", "http://localhost:8081"))
+	payment := httppayment.New(env.Or("PAYMENT_URL", "http://localhost:8082"))
 	publisher, err := kafka.NewPublisher(kafka.ConfigFromEnv())
 	if err != nil {
 		return err
 	}
 	defer publisher.Close()
-	events := kafkaevents.New(publisher, envOr("ORDER_EVENTS_TOPIC", "order.events"))
+	events := kafkaevents.New(publisher, env.Or("ORDER_EVENTS_TOPIC", "order.events"))
 	svc := order.NewService(inventory, payment, events, otel.Tracer(serviceName))
 	err = httpserver.Run(ctx, newRouter(svc, nil), addr)
 	slog.Info("stopped, flushing telemetry", "service", serviceName)
 	return err
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }

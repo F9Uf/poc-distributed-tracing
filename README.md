@@ -64,6 +64,8 @@ Use the same env vars for `make up`, `make scenarios` and `make verify`; the scr
 
 poison and flaky fail only in the consumer, after the HTTP response, which is why the API still answers 201.
 
+The flaky failure injection is a demo switch, off by default in the code: the consumer only injects failures when `FLAKY_CUSTOMER_ID` is set (compose.yaml sets it to `cust-flaky` for `order-consumer`). Remove it there and the flaky scenario saves on the first attempt.
+
 ## Reading a trace in OpenSearch Dashboards
 
 1. Open http://localhost:5601 -> **Observability -> Trace Analytics -> Traces**.
@@ -92,4 +94,6 @@ Postgres rows carry the trace id: `docker compose exec postgres psql -U orders -
 - Retry backoff: 3 attempts means only two waits, 200 ms and 400 ms. The 800 ms in the spec would only be waited before a 4th attempt; the third failure goes straight to the DLQ.
 - `SKU-RARE` stock is 1 and held in memory, so qty 2 is always out of stock; `SKU-001` has 1000 units, enough for repeated runs until the inventory service restarts.
 - Go: go.mod and the Docker build use Go 1.25 as in the spec; a newer local toolchain works, and `GOTOOLCHAIN=local` stops Go from downloading another one.
+- Libraries confirmed at build time: Echo **v5** (`github.com/labstack/echo/v5` v5.4.7) with the OpenTelemetry Echo middleware `github.com/labstack/echo-otel/v5` v5.0.0 (`echootel.NewMiddlewareWithConfig`); outgoing HTTP uses `otelhttp` v0.71.0 and OpenTelemetry Go v1.46.0.
+- Dashboards saved objects (index patterns `otel-v1-apm-span-*` and `otel-logs*`, and the saved search "Trace-correlated logs") are imported by the one-shot `dashboards-init` compose service, so plain `docker compose up -d` provisions them as well as `make up`. The import is idempotent (`overwrite=true`). `make up` runs it explicitly after `--wait` only because `compose up --wait` treats any exited container as a failure, and so that a failed import fails the target.
 - Trace Analytics menu names can differ slightly between OpenSearch Dashboards releases (3.10 here).

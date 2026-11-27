@@ -1,12 +1,11 @@
 package main
 
 import (
-	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/labstack/echo/v5"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/F9Uf/poc-distributed-tracing/internal/payment"
@@ -17,10 +16,6 @@ type chargeRequest struct {
 	OrderID    string  `json:"order_id"`
 	CustomerID string  `json:"customer_id"`
 	Amount     float64 `json:"amount"`
-}
-
-type errorResponse struct {
-	Error string `json:"error"`
 }
 
 type handler struct{ svc *payment.Service }
@@ -37,24 +32,22 @@ func (h handler) charge(c *echo.Context) error {
 	ctx := c.Request().Context()
 	var req chargeRequest
 	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+		return c.JSON(http.StatusBadRequest, httpserver.ErrorResponse{Error: "invalid request body"})
 	}
+
+	customerID := httpserver.AnnotateCustomer(ctx)
+	slog.InfoContext(ctx, "charge payment", "order_id", req.OrderID, "customer.id", customerID)
 
 	err := h.svc.Charge(ctx, req.OrderID, req.CustomerID, req.Amount)
 	switch {
 	case err == nil:
 		return c.JSON(http.StatusOK, map[string]string{"status": "APPROVED"})
 	case errors.Is(err, payment.ErrDeclined):
-		markSpanError(ctx, err)
-		return c.JSON(http.StatusPaymentRequired, errorResponse{Error: "payment declined"})
+		httpserver.MarkSpanError(ctx, err)
+		return c.JSON(http.StatusPaymentRequired, httpserver.ErrorResponse{Error: "payment declined"})
 	default:
-		markSpanError(ctx, err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+		httpserver.MarkSpanError(ctx, err)
+		slog.ErrorContext(ctx, "charge failed", "order_id", req.OrderID, "error", err)
+		return c.JSON(http.StatusInternalServerError, httpserver.ErrorResponse{Error: httpserver.InternalErrorMessage})
 	}
-}
-
-// markSpanError records a business failure on the server span. The echo
-// middleware only flags 5xx responses by itself, so 402 is marked here.
-func markSpanError(ctx context.Context, err error) {
-	trace.SpanFromContext(ctx).SetStatus(codes.Error, err.Error())
 }

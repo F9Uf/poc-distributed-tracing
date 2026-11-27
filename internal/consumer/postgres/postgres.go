@@ -49,24 +49,24 @@ func Open(ctx context.Context, dsn string) (*Repository, error) {
 // Close closes the pool.
 func (r *Repository) Close() { r.pool.Close() }
 
-const upsertOrder = `
+const insertOrder = `
 INSERT INTO orders (id, customer_id, item_sku, quantity, amount, status, trace_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, trace_id = EXCLUDED.trace_id`
+ON CONFLICT (id) DO NOTHING`
 
 const insertEvent = `
 INSERT INTO order_events (id, order_id, event_type, payload, trace_id)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (id) DO NOTHING`
 
-// Save upserts the order and inserts the event in one transaction. A
-// redelivered event leaves its row untouched.
+// Save inserts the order and the event in one transaction. Both inserts are
+// first-write-wins: a redelivered event leaves its rows untouched.
 func (r *Repository) Save(ctx context.Context, rec consumer.Record) error {
 	o, e := rec.Order, rec.Event
 	return classify(pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, upsertOrder,
+		if _, err := tx.Exec(ctx, insertOrder,
 			o.ID, o.CustomerID, o.ItemSKU, o.Quantity, o.Amount, string(o.Status), o.TraceID); err != nil {
-			return fmt.Errorf("upsert order: %w", err)
+			return fmt.Errorf("insert order: %w", err)
 		}
 		if _, err := tx.Exec(ctx, insertEvent, e.ID, e.OrderID, e.Type, string(e.Payload), e.TraceID); err != nil {
 			return fmt.Errorf("insert order event: %w", err)
