@@ -58,7 +58,7 @@ var validRequest = order.PlaceOrderRequest{
 func TestPlaceOrderConfirmsOrderWhenStockReservedAndPaid(t *testing.T) {
 	inv := &fakeInventory{}
 	pay := &fakePayment{}
-	svc := order.NewService(inv, pay, testTracer)
+	svc := order.NewService(inv, pay, &fakeEvents{}, testTracer)
 
 	got, err := svc.PlaceOrder(context.Background(), validRequest)
 	if err != nil {
@@ -88,7 +88,7 @@ func TestPlaceOrderConfirmsOrderWhenStockReservedAndPaid(t *testing.T) {
 func TestPlaceOrderFailsWhenOutOfStockAndDoesNotCharge(t *testing.T) {
 	inv := &fakeInventory{reserveErr: order.ErrOutOfStock}
 	pay := &fakePayment{}
-	svc := order.NewService(inv, pay, testTracer)
+	svc := order.NewService(inv, pay, &fakeEvents{}, testTracer)
 
 	got, err := svc.PlaceOrder(context.Background(), validRequest)
 	if !errors.Is(err, order.ErrOutOfStock) {
@@ -109,7 +109,7 @@ func TestPlaceOrderFailsWhenOutOfStockAndDoesNotCharge(t *testing.T) {
 func TestPlaceOrderDeclinedPaymentCompensatesByReleasingStock(t *testing.T) {
 	inv := &fakeInventory{}
 	pay := &fakePayment{chargeErr: order.ErrPaymentDeclined}
-	svc := order.NewService(inv, pay, testTracer)
+	svc := order.NewService(inv, pay, &fakeEvents{}, testTracer)
 
 	got, err := svc.PlaceOrder(context.Background(), validRequest)
 	if !errors.Is(err, order.ErrPaymentDeclined) {
@@ -129,7 +129,7 @@ func TestPlaceOrderDeclinedPaymentCompensatesByReleasingStock(t *testing.T) {
 func TestPlaceOrderPaymentTimeoutCompensatesByReleasingStock(t *testing.T) {
 	inv := &fakeInventory{}
 	pay := &fakePayment{chargeErr: order.ErrPaymentTimeout}
-	svc := order.NewService(inv, pay, testTracer)
+	svc := order.NewService(inv, pay, &fakeEvents{}, testTracer)
 
 	got, err := svc.PlaceOrder(context.Background(), validRequest)
 	if !errors.Is(err, order.ErrPaymentTimeout) {
@@ -141,12 +141,81 @@ func TestPlaceOrderPaymentTimeoutCompensatesByReleasingStock(t *testing.T) {
 }
 
 func TestPlaceOrderAssignsUniqueIDs(t *testing.T) {
-	svc := order.NewService(&fakeInventory{}, &fakePayment{}, testTracer)
+	svc := order.NewService(&fakeInventory{}, &fakePayment{}, &fakeEvents{}, testTracer)
 
 	a, _ := svc.PlaceOrder(context.Background(), validRequest)
 	b, _ := svc.PlaceOrder(context.Background(), validRequest)
 
 	if a.ID == b.ID {
 		t.Errorf("two orders got the same ID %q", a.ID)
+	}
+}
+
+// fakeEvents is a fake EventPublisherPort recording published events.
+type fakeEvents struct {
+	err       error
+	published []order.Event
+}
+
+func (f *fakeEvents) PublishOrderEvent(_ context.Context, e order.Event) error {
+	f.published = append(f.published, e)
+	return f.err
+}
+
+func TestPlaceOrderPublishesOneEventPerOutcome(t *testing.T) {
+	cases := []struct {
+		name       string
+		reserveErr error
+		chargeErr  error
+		wantType   string
+		wantReason string
+	}{
+		{name: "success", wantType: "order.created", wantReason: ""},
+		{name: "out of stock", reserveErr: order.ErrOutOfStock, wantType: "order.failed", wantReason: "out_of_stock"},
+		{name: "declined", chargeErr: order.ErrPaymentDeclined, wantType: "order.failed", wantReason: "payment_declined"},
+		{name: "timeout", chargeErr: order.ErrPaymentTimeout, wantType: "order.failed", wantReason: "payment_timeout"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			events := &fakeEvents{}
+			svc := order.NewService(&fakeInventory{reserveErr: tc.reserveErr}, &fakePayment{chargeErr: tc.chargeErr}, events, testTracer)
+
+			got, _ := svc.PlaceOrder(context.Background(), validRequest)
+
+			if len(events.published) != 1 {
+				t.Fatalf("published %d events, want 1", len(events.published))
+			}
+			e := events.published[0]
+			if e.Type != tc.wantType || e.Reason != tc.wantReason {
+				t.Errorf("event type/reason = %q/%q, want %q/%q", e.Type, e.Reason, tc.wantType, tc.wantReason)
+			}
+			if e.OrderID != got.ID || e.CustomerID != "cust-1" || e.ItemSKU != "SKU-001" || e.Quantity != 2 || e.Amount != 99.5 {
+				t.Errorf("event does not describe the order: %+v", e)
+			}
+			if e.EventID == "" || e.EventID == got.ID {
+				t.Errorf("event ID = %q, want a distinct non-empty ID", e.EventID)
+			}
+			if e.OccurredAt.IsZero() {
+				t.Error("event has no occurred_at")
+			}
+		})
+	}
+}
+
+func TestPlaceOrderStillConfirmsWhenEventPublishFails(t *testing.T) {
+	svc := order.NewService(&fakeInventory{}, &fakePayment{}, &fakeEvents{err: errors.New("broker down")}, testTracer)
+
+	got, err := svc.PlaceOrder(context.Background(), validRequest)
+	if err != nil || got.Status != order.StatusConfirmed {
+		t.Errorf("PlaceOrder = %+v, %v; want CONFIRMED, nil", got, err)
+	}
+}
+
+func TestPlaceOrderKeepsDomainErrorWhenFailureEventPublishFails(t *testing.T) {
+	svc := order.NewService(&fakeInventory{reserveErr: order.ErrOutOfStock}, &fakePayment{}, &fakeEvents{err: errors.New("broker down")}, testTracer)
+
+	_, err := svc.PlaceOrder(context.Background(), validRequest)
+	if !errors.Is(err, order.ErrOutOfStock) {
+		t.Errorf("err = %v, want ErrOutOfStock", err)
 	}
 }
