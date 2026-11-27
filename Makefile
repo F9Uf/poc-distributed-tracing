@@ -6,7 +6,7 @@ COMPOSE ?= docker compose
 # run explicitly afterwards so its exit code fails `make up`.
 SERVICES := order-service inventory-service payment-service order-consumer postgres kafka kafka-ui opensearch opensearch-dashboards data-prepper otel-collector
 
-.PHONY: up down logs test
+.PHONY: up down logs test scenarios verify test-scripts postman
 
 ## up: build and start the whole stack, waiting until services are healthy
 up:
@@ -25,3 +25,19 @@ logs:
 ## test: run Go unit tests
 test:
 	go test ./...
+
+## scenarios: fire the 6 demo scenarios and print each trace_id (needs curl, jq)
+scenarios:
+	scripts/scenarios.sh
+
+## verify: fire the scenarios and assert spans, logs and Postgres rows per trace_id
+verify:
+	COMPOSE="$(COMPOSE)" scripts/verify.sh
+
+## test-scripts: test the verify assertion helpers against span fixtures (needs jq)
+test-scripts:
+	scripts/verify_test.sh
+
+## postman: run the Postman collection with the Postman CLI
+postman:
+	postman collection run postman/scenarios.postman_collection.json --env-var "base_url=$${BASE_URL:-http://localhost:$${ORDER_SERVICE_PORT:-8080}}"
