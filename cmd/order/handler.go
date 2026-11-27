@@ -28,12 +28,6 @@ type placeOrderResponse struct {
 	TraceID string `json:"trace_id"`
 }
 
-type errorResponse struct {
-	Error   string `json:"error"`
-	OrderID string `json:"order_id,omitempty"`
-	TraceID string `json:"trace_id"`
-}
-
 type handler struct{ svc *order.Service }
 
 // newRouter wires the order-service HTTP API. tp may be nil (global provider).
@@ -52,7 +46,7 @@ func (h handler) placeOrder(c *echo.Context) error {
 
 	var req placeOrderRequest
 	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body", TraceID: traceID})
+		return c.JSON(http.StatusBadRequest, httpserver.ErrorResponse{Error: "invalid request body", TraceID: traceID})
 	}
 
 	// Baggage is set at the driving edge; the outgoing HTTP transport propagates it.
@@ -63,7 +57,7 @@ func (h handler) placeOrder(c *echo.Context) error {
 	if err != nil {
 		slog.ErrorContext(ctx, "place order failed", "error", err)
 		status, msg := httpFailure(err)
-		return c.JSON(status, errorResponse{Error: msg, OrderID: o.ID, TraceID: traceID})
+		return c.JSON(status, httpserver.ErrorResponse{Error: msg, OrderID: o.ID, TraceID: traceID})
 	}
 
 	slog.InfoContext(ctx, "order placed", "order_id", o.ID, "status", string(o.Status), "customer_id", o.CustomerID)
@@ -80,7 +74,7 @@ func httpFailure(err error) (int, string) {
 	case errors.Is(err, order.ErrPaymentTimeout):
 		return http.StatusGatewayTimeout, "payment timeout"
 	default:
-		return http.StatusInternalServerError, err.Error()
+		return http.StatusInternalServerError, httpserver.InternalErrorMessage
 	}
 }
 

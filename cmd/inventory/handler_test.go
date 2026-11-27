@@ -79,3 +79,23 @@ func TestHealthzProducesNoSpans(t *testing.T) {
 		t.Errorf("healthz status=%d spans=%d, want 200 and 0", res.Code, len(rec.Ended()))
 	}
 }
+
+func TestReserveRecordsCustomerIDFromBaggageOnSpan(t *testing.T) {
+	srv, rec := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/inventory/reserve",
+		strings.NewReader(`{"order_id":"o-1","sku":"SKU-001","quantity":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("baggage", "customer.id=cust-77")
+	srv.ServeHTTP(httptest.NewRecorder(), req)
+
+	spans := rec.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("got %d spans, want 1", len(spans))
+	}
+	for _, a := range spans[0].Attributes() {
+		if string(a.Key) == "customer.id" && a.Value.AsString() == "cust-77" {
+			return
+		}
+	}
+	t.Fatalf("span attributes %v lack customer.id=cust-77", spans[0].Attributes())
+}

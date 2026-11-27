@@ -3,6 +3,7 @@ package order
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -75,6 +76,7 @@ func (s *Service) publish(ctx context.Context, span trace.Span, o Order, eventTy
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "publish order event: "+err.Error())
+		slog.ErrorContext(ctx, "publish order event failed", "order_id", o.ID, "event_type", eventType, "error", err)
 	}
 }
 
@@ -99,5 +101,6 @@ func (s *Service) compensate(ctx context.Context, orderID string) {
 	defer span.End()
 	if err := s.inventory.Release(ctx, orderID); err != nil {
 		span.SetStatus(codes.Error, err.Error())
+		slog.ErrorContext(ctx, "release stock failed", "order_id", orderID, "error", err)
 	}
 }

@@ -7,8 +7,6 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v5"
-	"go.opentelemetry.io/otel/baggage"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/F9Uf/poc-distributed-tracing/internal/inventory"
@@ -23,10 +21,6 @@ type reserveRequest struct {
 
 type releaseRequest struct {
 	OrderID string `json:"order_id"`
-}
-
-type errorResponse struct {
-	Error string `json:"error"`
 }
 
 type handler struct{ svc *inventory.Service }
@@ -44,24 +38,23 @@ func (h handler) reserve(c *echo.Context) error {
 	ctx := c.Request().Context()
 	var req reserveRequest
 	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+		return c.JSON(http.StatusBadRequest, httpserver.ErrorResponse{Error: "invalid request body"})
 	}
-	customerID := baggage.FromContext(ctx).Member("customer.id").Value()
+	customerID := httpserver.AnnotateCustomer(ctx)
 	slog.InfoContext(ctx, "reserve stock", "order_id", req.OrderID, "sku", req.SKU,
-		"quantity", req.Quantity, "customer_id", customerID)
+		"quantity", req.Quantity, "customer.id", customerID)
 
 	err := h.svc.Reserve(ctx, req.OrderID, req.SKU, req.Quantity)
 	switch {
 	case err == nil:
 		return c.JSON(http.StatusOK, map[string]string{"status": "RESERVED"})
 	case errors.Is(err, inventory.ErrOutOfStock):
-		markSpanError(ctx, err)
-		return c.JSON(http.StatusConflict, errorResponse{Error: "out of stock"})
+		httpserver.MarkSpanError(ctx, err)
+		return c.JSON(http.StatusConflict, httpserver.ErrorResponse{Error: "out of stock"})
 	case errors.Is(err, inventory.ErrUnknownSKU), errors.Is(err, inventory.ErrInvalidQuantity):
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+		return c.JSON(http.StatusBadRequest, httpserver.ErrorResponse{Error: err.Error()})
 	default:
-		markSpanError(ctx, err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+		return internalError(c, ctx, err)
 	}
 }
 
@@ -69,17 +62,18 @@ func (h handler) release(c *echo.Context) error {
 	ctx := c.Request().Context()
 	var req releaseRequest
 	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+		return c.JSON(http.StatusBadRequest, httpserver.ErrorResponse{Error: "invalid request body"})
 	}
+	httpserver.AnnotateCustomer(ctx)
 	if err := h.svc.Release(ctx, req.OrderID); err != nil {
-		markSpanError(ctx, err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+		return internalError(c, ctx, err)
 	}
 	return c.JSON(http.StatusOK, map[string]string{"status": "RELEASED"})
 }
 
-// markSpanError records a failure on the server span. The echo middleware only
-// flags 5xx responses by itself, so business errors such as 409 are marked here.
-func markSpanError(ctx context.Context, err error) {
-	trace.SpanFromContext(ctx).SetStatus(codes.Error, err.Error())
+// internalError logs err and answers 500 without leaking its text to the client.
+func internalError(c *echo.Context, ctx context.Context, err error) error {
+	httpserver.MarkSpanError(ctx, err)
+	slog.ErrorContext(ctx, "request failed", "error", err)
+	return c.JSON(http.StatusInternalServerError, httpserver.ErrorResponse{Error: httpserver.InternalErrorMessage})
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -210,4 +211,27 @@ func spanNamed(rec *tracetest.SpanRecorder, name string) sdktrace.ReadOnlySpan {
 		}
 	}
 	return nil
+}
+
+func TestPostOrdersUnexpectedErrorDoesNotLeakInternalText(t *testing.T) {
+	srv, _, _ := newTestServerWith(t, &fakeInventory{reserveErr: errors.New("dial tcp 10.0.0.7:5432: secret-internal-detail")}, &fakePayment{})
+
+	res := postOrder(srv, validOrder)
+	if res.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500; body=%s", res.Code, res.Body)
+	}
+	if strings.Contains(res.Body.String(), "secret-internal-detail") {
+		t.Fatalf("body leaks internal error: %s", res.Body)
+	}
+	var body struct {
+		Error   string `json:"error"`
+		OrderID string `json:"order_id"`
+		TraceID string `json:"trace_id"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error != "internal error" || body.OrderID == "" || body.TraceID == "" {
+		t.Fatalf("body = %s, want generic error with order_id and trace_id", res.Body)
+	}
 }
