@@ -50,9 +50,13 @@ func (p *Publisher) Close() error {
 }
 
 // Subscriber consumes a topic as a member of a consumer group. A group with no
-// committed offset starts from the earliest record. Offsets are committed
-// after the handler returns for a record; retry and dead-lettering are the
-// handler's job, so a handler error does not stop consumption.
+// committed offset starts from the earliest record. A record's offset is
+// committed only after the handler succeeded for it. Retry and dead-lettering
+// are the handler's job (see messaging.NewRetryHandler), so a handler error
+// means the message could not even be dead-lettered: Subscribe then stops
+// without committing and returns the error, and the record is redelivered to
+// the group's next consumer (e.g. after the process restarts). Committing a
+// later offset would silently drop it.
 type Subscriber struct {
 	brokers []string
 	group   string
@@ -106,7 +110,12 @@ func (s *Subscriber) Subscribe(ctx context.Context, topic string, h messaging.Ha
 			return fetchErr
 		}
 		for _, rec := range fetches.Records() {
-			_ = h(ctx, toMessage(rec))
+			if err := h(ctx, toMessage(rec)); err != nil {
+				if ctx.Err() != nil {
+					return nil // shutting down: redelivered on restart
+				}
+				return fmt.Errorf("handle %s[%d]@%d, offset not committed: %w", rec.Topic, rec.Partition, rec.Offset, err)
+			}
 			if err := client.CommitRecords(ctx, rec); err != nil && ctx.Err() == nil {
 				return fmt.Errorf("commit offset: %w", err)
 			}

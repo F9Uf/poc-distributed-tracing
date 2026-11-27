@@ -6,6 +6,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"sync"
 
@@ -48,8 +49,9 @@ func (b *Broker) Publish(_ context.Context, msg messaging.Message) error {
 	return nil
 }
 
-// Subscribe delivers every message of topic, in order, until ctx is done.
-// Handler errors do not stop delivery.
+// Subscribe delivers every message of topic, in order, until ctx is done. A
+// handler error stops delivery and is returned (like an uncommitted offset,
+// the message is not consumed).
 func (b *Broker) Subscribe(ctx context.Context, topic string, h messaging.Handler) error {
 	next := 0
 	for {
@@ -64,7 +66,9 @@ func (b *Broker) Subscribe(ctx context.Context, topic string, h messaging.Handle
 
 		for _, msg := range pending {
 			msg.Headers = maps.Clone(msg.Headers)
-			_ = h(ctx, msg)
+			if err := h(ctx, msg); err != nil {
+				return fmt.Errorf("handle %s: %w", topic, err)
+			}
 			next++
 		}
 		if len(pending) > 0 {

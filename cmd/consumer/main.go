@@ -11,12 +11,17 @@ import (
 	"time"
 
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer"
+	"github.com/F9Uf/poc-distributed-tracing/internal/consumer/flaky"
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer/postgres"
+	"github.com/F9Uf/poc-distributed-tracing/internal/platform/messaging"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/messaging/kafka"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/telemetry"
 )
 
-const serviceName = "order-consumer"
+const (
+	serviceName   = "order-consumer"
+	flakyCustomer = "cust-flaky"
+)
 
 var version = "dev" // set with -ldflags "-X main.version=..."
 
@@ -44,21 +49,41 @@ func run() error {
 		}
 	}()
 
-	repo, err := postgres.Open(ctx, envOr("DATABASE_URL", "postgres://orders:orders@localhost:5432/orders"))
+	pg, err := postgres.Open(ctx, envOr("DATABASE_URL", "postgres://orders:orders@localhost:5432/orders"))
 	if err != nil {
 		return err
 	}
-	defer repo.Close()
+	defer pg.Close()
+	// Demo: cust-flaky saves fail transiently on attempts 1-2, succeed on 3.
+	repo := flaky.New(pg, flakyCustomer, 2)
 
-	sub, err := kafka.NewSubscriber(kafka.ConfigFromEnv(), envOr("CONSUMER_GROUP", serviceName))
+	kcfg := kafka.ConfigFromEnv()
+	dlq, err := kafka.NewPublisher(kcfg) // traced: the DLQ hop stays in the trace
+	if err != nil {
+		return err
+	}
+	defer dlq.Close()
+
+	sub, err := kafka.NewSubscriber(kcfg, envOr("CONSUMER_GROUP", serviceName))
 	if err != nil {
 		return err
 	}
 	defer sub.Close()
 
 	topic := envOr("ORDER_EVENTS_TOPIC", "order.events")
-	slog.Info("starting", "service", serviceName, "topic", topic)
-	err = sub.Subscribe(ctx, topic, newHandler(consumer.NewService(repo)))
+	dlqTopic := envOr("ORDER_EVENTS_DLQ_TOPIC", "order.events.dlq")
+	h := messaging.NewRetryHandler(newHandler(consumer.NewService(repo)), messaging.RetryConfig{
+		MaxAttempts: 3,                      // gaps 200ms, 400ms; the 3rd failure is dead-lettered
+		Backoff:     200 * time.Millisecond, // doubles after each failed attempt
+		Permanent:   consumer.IsPermanent,
+		DLQ:         dlq,
+		DLQTopic:    dlqTopic,
+	})
+	slog.Info("starting", "service", serviceName, "topic", topic, "dlq_topic", dlqTopic)
+	// Subscribe fails only if a message could not be dead-lettered; its offset
+	// is then left uncommitted and the process exits non-zero, so the
+	// container restarts and the message is redelivered.
+	err = sub.Subscribe(ctx, topic, h)
 	slog.Info("stopped, closing subscriber and pool, flushing telemetry", "service", serviceName)
 	return err
 }

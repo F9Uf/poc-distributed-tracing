@@ -29,12 +29,12 @@ type eventJSON struct {
 // newHandler is the Kafka driving adapter: it decodes an order event and
 // hands it to the service. It runs inside the CONSUMER span opened by the
 // tracing Subscriber, so the current trace ID is the producer's trace ID.
-// Retry and dead-lettering can wrap this handler without changing it.
+// main wraps it in messaging.NewRetryHandler, so each call is one attempt.
 func newHandler(svc *consumer.Service) messaging.Handler {
 	return func(ctx context.Context, msg messaging.Message) error {
 		err := handle(ctx, svc, msg)
 		if err != nil {
-			slog.ErrorContext(ctx, "order event not persisted", "topic", msg.Topic, "key", msg.Key, "error", err)
+			slog.ErrorContext(ctx, "order event attempt failed", "topic", msg.Topic, "key", msg.Key, "error", err)
 			return err
 		}
 		slog.InfoContext(ctx, "order event persisted", "topic", msg.Topic, "key", msg.Key)
