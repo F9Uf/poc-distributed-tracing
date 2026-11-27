@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/labstack/echo/v5"
+	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
@@ -52,14 +55,32 @@ func (h handler) placeOrder(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body", TraceID: traceID})
 	}
 
+	// Baggage is set at the driving edge; the outgoing HTTP transport propagates it.
+	ctx = withCustomerBaggage(ctx, req.CustomerID)
 	o, err := h.svc.PlaceOrder(ctx, order.PlaceOrderRequest{
 		CustomerID: req.CustomerID, ItemSKU: req.ItemSKU, Quantity: req.Quantity, Amount: req.Amount,
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "place order failed", "error", err)
+		if errors.Is(err, order.ErrOutOfStock) {
+			return c.JSON(http.StatusConflict, errorResponse{Error: "out of stock", OrderID: o.ID, TraceID: traceID})
+		}
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error(), OrderID: o.ID, TraceID: traceID})
 	}
 
 	slog.InfoContext(ctx, "order placed", "order_id", o.ID, "status", string(o.Status), "customer_id", o.CustomerID)
 	return c.JSON(http.StatusCreated, placeOrderResponse{OrderID: o.ID, Status: string(o.Status), TraceID: traceID})
+}
+
+// withCustomerBaggage adds customer.id to W3C baggage so downstream services can read it.
+func withCustomerBaggage(ctx context.Context, customerID string) context.Context {
+	m, err := baggage.NewMemberRaw("customer.id", customerID)
+	if err != nil {
+		return ctx
+	}
+	b, err := baggage.FromContext(ctx).SetMember(m)
+	if err != nil {
+		return ctx
+	}
+	return baggage.ContextWithBaggage(ctx, b)
 }

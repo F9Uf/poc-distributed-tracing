@@ -6,20 +6,26 @@ import (
 	"github.com/google/uuid"
 )
 
-// Service places orders. Ports (inventory, payment, event publisher) are
-// added by later tickets; for now every order is confirmed.
-type Service struct{}
+// Service places orders. Payment and event publishing are added by later tickets.
+type Service struct {
+	inventory InventoryPort
+}
 
-func NewService() *Service { return &Service{} }
+func NewService(inventory InventoryPort) *Service { return &Service{inventory: inventory} }
 
-// PlaceOrder runs the checkout flow for one order.
+// PlaceOrder reserves stock, then confirms the order. On failure the returned
+// Order still carries the ID so callers can report it.
 func (s *Service) PlaceOrder(ctx context.Context, req PlaceOrderRequest) (Order, error) {
-	return Order{
+	o := Order{
 		ID:         uuid.NewString(),
 		CustomerID: req.CustomerID,
 		ItemSKU:    req.ItemSKU,
 		Quantity:   req.Quantity,
 		Amount:     req.Amount,
-		Status:     StatusConfirmed,
-	}, nil
+	}
+	if err := s.inventory.Reserve(ctx, o.ID, o.ItemSKU, o.Quantity); err != nil {
+		return o, err
+	}
+	o.Status = StatusConfirmed
+	return o, nil
 }

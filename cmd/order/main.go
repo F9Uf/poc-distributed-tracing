@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/F9Uf/poc-distributed-tracing/internal/order"
+	"github.com/F9Uf/poc-distributed-tracing/internal/order/httpinventory"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/httpserver"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/telemetry"
 )
@@ -44,7 +45,8 @@ func run() error {
 
 	addr := ":" + envOr("PORT", "8080")
 	slog.Info("starting", "service", serviceName, "addr", addr)
-	err = httpserver.Run(ctx, newRouter(order.NewService(), nil), addr)
+	inventory := httpinventory.New(envOr("INVENTORY_URL", "http://localhost:8081"))
+	err = httpserver.Run(ctx, newRouter(order.NewService(inventory), nil), addr)
 	slog.Info("stopped, flushing telemetry", "service", serviceName)
 	return err
 }
