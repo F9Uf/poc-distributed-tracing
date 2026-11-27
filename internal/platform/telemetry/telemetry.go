@@ -69,7 +69,7 @@ func Setup(ctx context.Context, serviceName, version string) (Shutdown, error) {
 
 	stdout := &traceContextHandler{slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})}
 	otlp := otelslog.NewHandler(serviceName, otelslog.WithLoggerProvider(lp))
-	slog.SetDefault(slog.New(slog.NewMultiHandler(stdout, otlp)))
+	slog.SetDefault(slog.New(fanout{stdout, otlp}))
 
 	return func(ctx context.Context) error {
 		// Tracer first so spans are flushed even if log shutdown fails.
