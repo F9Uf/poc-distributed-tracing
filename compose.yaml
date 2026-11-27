@@ -1,0 +1,120 @@
+# Distributed tracing POC. Start with `make up`.
+# Host ports can be overridden with env vars (see the defaults below).
+name: poc-distributed-tracing
+
+x-go-service: &go-service
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment: &otel-env
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    OTEL_EXPORTER_OTLP_INSECURE: "true"
+  stop_grace_period: 15s
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------- services
+  order-service:
+    <<: *go-service
+    build:
+      context: .
+      args: { SERVICE: order }
+    environment:
+      <<: *otel-env
+      PORT: "8080"
+    ports: ["${ORDER_SERVICE_PORT:-8080}:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      collector-ready: { condition: service_completed_successfully }
+
+  # ----------------------------------------------------------- observability
+  opensearch:
+    image: opensearchproject/opensearch:3.10.0
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
+      bootstrap.memory_lock: "true"
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    ports: ["${OPENSEARCH_PORT:-9200}:9200"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:3.10.0
+    environment:
+      OPENSEARCH_HOSTS: '["http://opensearch:9200"]'
+      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
+    ports: ["${DASHBOARDS_PORT:-5601}:5601"]
+    depends_on:
+      opensearch: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status | grep -q '\"state\":\"green\"' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  # One-shot: index patterns (spans, logs) + saved log search. Idempotent.
+  dashboards-init:
+    image: curlimages/curl:8.23.0
+    volumes:
+      - ./deploy/dashboards/saved-objects.ndjson:/provision/saved-objects.ndjson:ro
+    command:
+      - -fsS
+      - -w
+      - "\n"
+      - -X
+      - POST
+      - http://opensearch-dashboards:5601/api/saved_objects/_import?overwrite=true
+      - -H
+      - "osd-xsrf: true"
+      - --form
+      - file=@/provision/saved-objects.ndjson
+    depends_on:
+      opensearch-dashboards: { condition: service_healthy }
+    restart: "no"
+
+  data-prepper:
+    image: opensearchproject/data-prepper:2.17.1
+    volumes:
+      - ./deploy/data-prepper/pipelines.yaml:/usr/share/data-prepper/pipelines/pipelines.yaml:ro
+      - ./deploy/data-prepper/data-prepper-config.yaml:/usr/share/data-prepper/config/data-prepper-config.yaml:ro
+    depends_on:
+      opensearch: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:4900/list >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./deploy/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      data-prepper: { condition: service_healthy }
+
+  # The collector image is distroless (no shell/curl), so it can't run its own
+  # healthcheck. This one-shot polls its health_check extension; services
+  # depend on it completing, which gives a real "collector is healthy" gate.
+  collector-ready:
+    image: curlimages/curl:8.23.0
+    entrypoint: ["sh", "-c"]
+    command: ["for i in $$(seq 1 60); do curl -fsS http://otel-collector:13133/ >/dev/null && exit 0; sleep 1; done; exit 1"]
+    depends_on:
+      otel-collector: { condition: service_started }
+    restart: "no"
