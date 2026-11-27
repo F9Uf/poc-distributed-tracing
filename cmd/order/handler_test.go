@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,12 +16,54 @@ import (
 	"github.com/F9Uf/poc-distributed-tracing/internal/order"
 )
 
+// fakeInventory is a stub InventoryPort; reserveErr simulates downstream results.
+type fakeInventory struct {
+	reserveErr error
+}
+
+func (f *fakeInventory) Reserve(ctx context.Context, _, _ string, _ int) error {
+	return f.reserveErr
+}
+
+func (f *fakeInventory) Release(context.Context, string) error { return nil }
+
 func newTestServer(t *testing.T) (http.Handler, *tracetest.SpanRecorder) {
+	t.Helper()
+	srv, rec, _ := newTestServerWith(t, &fakeInventory{})
+	return srv, rec
+}
+
+func newTestServerWith(t *testing.T, inv order.InventoryPort) (http.Handler, *tracetest.SpanRecorder, order.InventoryPort) {
 	t.Helper()
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(t.Context()) })
-	return newRouter(order.NewService(), tp), rec
+	return newRouter(order.NewService(inv), tp), rec, inv
+}
+
+func TestPostOrdersOutOfStockReturns409WithOrderAndTraceID(t *testing.T) {
+	srv, _, _ := newTestServerWith(t, &fakeInventory{reserveErr: order.ErrOutOfStock})
+
+	req := httptest.NewRequest(http.MethodPost, "/orders",
+		strings.NewReader(`{"customer_id":"cust-1","item_sku":"SKU-RARE","quantity":2,"amount":10}`))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	srv.ServeHTTP(res, req)
+
+	if res.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body=%s", res.Code, res.Body)
+	}
+	var body struct {
+		Error   string `json:"error"`
+		OrderID string `json:"order_id"`
+		TraceID string `json:"trace_id"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Error != "out of stock" || body.OrderID == "" || body.TraceID == "" {
+		t.Errorf("body = %+v, want error, order_id and trace_id", body)
+	}
 }
 
 func TestPostOrdersReturnsConfirmedOrderWithTraceContext(t *testing.T) {
