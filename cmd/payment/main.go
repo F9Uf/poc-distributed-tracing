@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/F9Uf/poc-distributed-tracing/internal/payment"
+	"github.com/F9Uf/poc-distributed-tracing/internal/platform/env"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/httpserver"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/telemetry"
 )
@@ -45,16 +46,9 @@ func run() error {
 		}
 	}()
 
-	addr := ":" + envOr("PORT", "8082")
+	addr := ":" + env.Or("PORT", "8082")
 	slog.Info("starting", "service", serviceName, "addr", addr)
 	err = httpserver.Run(ctx, newRouter(payment.NewService(slowDelay), nil), addr)
 	slog.Info("stopped, flushing telemetry", "service", serviceName)
 	return err
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }
