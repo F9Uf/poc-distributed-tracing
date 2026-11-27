@@ -4,7 +4,7 @@ COMPOSE ?= docker compose
 # list: `compose up --wait` treats any exited container as a failure, even
 # with exit code 0. collector-ready runs as a dependency; dashboards-init is
 # run explicitly afterwards so its exit code fails `make up`.
-SERVICES := order-service inventory-service opensearch opensearch-dashboards data-prepper otel-collector
+SERVICES := order-service inventory-service payment-service opensearch opensearch-dashboards data-prepper otel-collector
 
 .PHONY: up down logs test
 

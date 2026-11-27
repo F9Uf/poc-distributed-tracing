@@ -62,14 +62,26 @@ func (h handler) placeOrder(c *echo.Context) error {
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "place order failed", "error", err)
-		if errors.Is(err, order.ErrOutOfStock) {
-			return c.JSON(http.StatusConflict, errorResponse{Error: "out of stock", OrderID: o.ID, TraceID: traceID})
-		}
-		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error(), OrderID: o.ID, TraceID: traceID})
+		status, msg := httpFailure(err)
+		return c.JSON(status, errorResponse{Error: msg, OrderID: o.ID, TraceID: traceID})
 	}
 
 	slog.InfoContext(ctx, "order placed", "order_id", o.ID, "status", string(o.Status), "customer_id", o.CustomerID)
 	return c.JSON(http.StatusCreated, placeOrderResponse{OrderID: o.ID, Status: string(o.Status), TraceID: traceID})
+}
+
+// httpFailure maps a domain error to its HTTP status and client-facing message.
+func httpFailure(err error) (int, string) {
+	switch {
+	case errors.Is(err, order.ErrOutOfStock):
+		return http.StatusConflict, "out of stock"
+	case errors.Is(err, order.ErrPaymentDeclined):
+		return http.StatusPaymentRequired, "payment declined"
+	case errors.Is(err, order.ErrPaymentTimeout):
+		return http.StatusGatewayTimeout, "payment timeout"
+	default:
+		return http.StatusInternalServerError, err.Error()
+	}
 }
 
 // withCustomerBaggage adds customer.id to W3C baggage so downstream services can read it.
