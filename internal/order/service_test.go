@@ -6,12 +6,16 @@ import (
 	"testing"
 
 	"github.com/F9Uf/poc-distributed-tracing/internal/order"
+	"go.opentelemetry.io/otel/trace/noop"
 )
+
+var testTracer = noop.NewTracerProvider().Tracer("test")
 
 // fakeInventory is a fake InventoryPort recording calls.
 type fakeInventory struct {
 	reserveErr error
 	reserved   []reservation
+	released   []string
 }
 
 type reservation struct {
@@ -25,15 +29,38 @@ func (f *fakeInventory) Reserve(_ context.Context, orderID, sku string, quantity
 	return f.reserveErr
 }
 
-func (f *fakeInventory) Release(context.Context, string) error { return nil }
+func (f *fakeInventory) Release(_ context.Context, orderID string) error {
+	f.released = append(f.released, orderID)
+	return nil
+}
 
-func TestPlaceOrderConfirmsOrderWhenStockReserved(t *testing.T) {
+// fakePayment is a fake PaymentPort recording calls.
+type fakePayment struct {
+	chargeErr error
+	charged   []charge
+}
+
+type charge struct {
+	orderID    string
+	customerID string
+	amount     float64
+}
+
+func (f *fakePayment) Charge(_ context.Context, orderID, customerID string, amount float64) error {
+	f.charged = append(f.charged, charge{orderID, customerID, amount})
+	return f.chargeErr
+}
+
+var validRequest = order.PlaceOrderRequest{
+	CustomerID: "cust-1", ItemSKU: "SKU-001", Quantity: 2, Amount: 99.5,
+}
+
+func TestPlaceOrderConfirmsOrderWhenStockReservedAndPaid(t *testing.T) {
 	inv := &fakeInventory{}
-	svc := order.NewService(inv)
+	pay := &fakePayment{}
+	svc := order.NewService(inv, pay, testTracer)
 
-	got, err := svc.PlaceOrder(context.Background(), order.PlaceOrderRequest{
-		CustomerID: "cust-1", ItemSKU: "SKU-001", Quantity: 2, Amount: 99.5,
-	})
+	got, err := svc.PlaceOrder(context.Background(), validRequest)
 	if err != nil {
 		t.Fatalf("PlaceOrder: %v", err)
 	}
@@ -46,23 +73,24 @@ func TestPlaceOrderConfirmsOrderWhenStockReserved(t *testing.T) {
 	if got.CustomerID != "cust-1" || got.ItemSKU != "SKU-001" || got.Quantity != 2 || got.Amount != 99.5 {
 		t.Errorf("order does not carry request data: %+v", got)
 	}
-	// Stock is reserved under the same order ID before confirmation.
-	if len(inv.reserved) != 1 {
-		t.Fatalf("reserve calls = %d, want 1", len(inv.reserved))
+	// Stock is reserved under the same order ID before the charge.
+	if len(inv.reserved) != 1 || inv.reserved[0] != (reservation{got.ID, "SKU-001", 2}) {
+		t.Errorf("reserve calls = %+v, want one for %s", inv.reserved, got.ID)
 	}
-	want := reservation{got.ID, "SKU-001", 2}
-	if inv.reserved[0] != want {
-		t.Errorf("reserve = %+v, want %+v", inv.reserved[0], want)
+	if len(pay.charged) != 1 || pay.charged[0] != (charge{got.ID, "cust-1", 99.5}) {
+		t.Errorf("charge calls = %+v, want one for %s", pay.charged, got.ID)
+	}
+	if len(inv.released) != 0 {
+		t.Errorf("release calls = %v on success, want none", inv.released)
 	}
 }
 
-func TestPlaceOrderFailsWhenOutOfStock(t *testing.T) {
+func TestPlaceOrderFailsWhenOutOfStockAndDoesNotCharge(t *testing.T) {
 	inv := &fakeInventory{reserveErr: order.ErrOutOfStock}
-	svc := order.NewService(inv)
+	pay := &fakePayment{}
+	svc := order.NewService(inv, pay, testTracer)
 
-	got, err := svc.PlaceOrder(context.Background(), order.PlaceOrderRequest{
-		CustomerID: "cust-1", ItemSKU: "SKU-RARE", Quantity: 2, Amount: 10,
-	})
+	got, err := svc.PlaceOrder(context.Background(), validRequest)
 	if !errors.Is(err, order.ErrOutOfStock) {
 		t.Fatalf("err = %v, want ErrOutOfStock", err)
 	}
@@ -73,14 +101,50 @@ func TestPlaceOrderFailsWhenOutOfStock(t *testing.T) {
 	if got.Status == order.StatusConfirmed {
 		t.Error("out-of-stock order must not be CONFIRMED")
 	}
+	if len(pay.charged) != 0 {
+		t.Errorf("charged %d times after out of stock, want 0", len(pay.charged))
+	}
+}
+
+func TestPlaceOrderDeclinedPaymentCompensatesByReleasingStock(t *testing.T) {
+	inv := &fakeInventory{}
+	pay := &fakePayment{chargeErr: order.ErrPaymentDeclined}
+	svc := order.NewService(inv, pay, testTracer)
+
+	got, err := svc.PlaceOrder(context.Background(), validRequest)
+	if !errors.Is(err, order.ErrPaymentDeclined) {
+		t.Fatalf("err = %v, want ErrPaymentDeclined", err)
+	}
+	if got.ID == "" {
+		t.Error("expected order ID on failure")
+	}
+	if got.Status == order.StatusConfirmed {
+		t.Error("declined order must not be CONFIRMED")
+	}
+	if len(inv.released) != 1 || inv.released[0] != got.ID {
+		t.Errorf("release calls = %v, want [%s]", inv.released, got.ID)
+	}
+}
+
+func TestPlaceOrderPaymentTimeoutCompensatesByReleasingStock(t *testing.T) {
+	inv := &fakeInventory{}
+	pay := &fakePayment{chargeErr: order.ErrPaymentTimeout}
+	svc := order.NewService(inv, pay, testTracer)
+
+	got, err := svc.PlaceOrder(context.Background(), validRequest)
+	if !errors.Is(err, order.ErrPaymentTimeout) {
+		t.Fatalf("err = %v, want ErrPaymentTimeout", err)
+	}
+	if len(inv.released) != 1 || inv.released[0] != got.ID {
+		t.Errorf("release calls = %v, want [%s]", inv.released, got.ID)
+	}
 }
 
 func TestPlaceOrderAssignsUniqueIDs(t *testing.T) {
-	svc := order.NewService(&fakeInventory{})
-	req := order.PlaceOrderRequest{CustomerID: "cust-1", ItemSKU: "SKU-001", Quantity: 1, Amount: 1}
+	svc := order.NewService(&fakeInventory{}, &fakePayment{}, testTracer)
 
-	a, _ := svc.PlaceOrder(context.Background(), req)
-	b, _ := svc.PlaceOrder(context.Background(), req)
+	a, _ := svc.PlaceOrder(context.Background(), validRequest)
+	b, _ := svc.PlaceOrder(context.Background(), validRequest)
 
 	if a.ID == b.ID {
 		t.Errorf("two orders got the same ID %q", a.ID)
