@@ -68,7 +68,7 @@ func (h handler) placeOrder(c *echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error(), OrderID: o.ID, TraceID: traceID})
 	}
 
-	slog.InfoContext(ctx, "order placed", "order_id", o.ID, "status", o.Status, "customer_id", o.CustomerID)
+	slog.InfoContext(ctx, "order placed", "order_id", o.ID, "status", string(o.Status), "customer_id", o.CustomerID)
 	return c.JSON(http.StatusCreated, placeOrderResponse{OrderID: o.ID, Status: string(o.Status), TraceID: traceID})
 }
 

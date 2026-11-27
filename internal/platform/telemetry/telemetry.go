@@ -7,6 +7,7 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 
@@ -67,7 +68,7 @@ func Setup(ctx context.Context, serviceName, version string) (Shutdown, error) {
 	otel.SetTextMapPropagator(Propagator())
 	global.SetLoggerProvider(lp)
 
-	stdout := &traceContextHandler{slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})}
+	stdout := newStdoutHandler(os.Stdout, slog.LevelInfo)
 	otlp := otelslog.NewHandler(serviceName, otelslog.WithLoggerProvider(lp))
 	slog.SetDefault(slog.New(fanout{stdout, otlp}))
 
@@ -75,6 +76,12 @@ func Setup(ctx context.Context, serviceName, version string) (Shutdown, error) {
 		// Tracer first so spans are flushed even if log shutdown fails.
 		return errors.Join(tp.Shutdown(ctx), lp.Shutdown(ctx))
 	}, nil
+}
+
+// newStdoutHandler writes JSON records to w, enriched with trace_id / span_id
+// from the record's context.
+func newStdoutHandler(w io.Writer, level slog.Level) slog.Handler {
+	return &traceContextHandler{slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})}
 }
 
 // traceContextHandler adds trace_id / span_id from ctx to each stdout record.
