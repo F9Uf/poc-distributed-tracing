@@ -86,6 +86,7 @@ services:
       ORDER_EVENTS_TOPIC: order.events
       ORDER_EVENTS_DLQ_TOPIC: order.events.dlq
       CONSUMER_GROUP: order-consumer
+      FLAKY_CUSTOMER_ID: cust-flaky # demo failure injection; unset to disable
       DATABASE_URL: postgres://orders:orders@postgres:5432/orders?sslmode=disable
     depends_on:
       collector-ready: { condition: service_completed_successfully }

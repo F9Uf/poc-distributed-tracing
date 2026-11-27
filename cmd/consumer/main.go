@@ -13,15 +13,13 @@ import (
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer"
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer/flaky"
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer/postgres"
+	"github.com/F9Uf/poc-distributed-tracing/internal/platform/env"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/messaging"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/messaging/kafka"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/telemetry"
 )
 
-const (
-	serviceName   = "order-consumer"
-	flakyCustomer = "cust-flaky"
-)
+const serviceName = "order-consumer"
 
 var version = "dev" // set with -ldflags "-X main.version=..."
 
@@ -49,13 +47,18 @@ func run() error {
 		}
 	}()
 
-	pg, err := postgres.Open(ctx, envOr("DATABASE_URL", "postgres://orders:orders@localhost:5432/orders"))
+	pg, err := postgres.Open(ctx, env.Or("DATABASE_URL", "postgres://orders:orders@localhost:5432/orders"))
 	if err != nil {
 		return err
 	}
 	defer pg.Close()
-	// Demo: cust-flaky saves fail transiently on attempts 1-2, succeed on 3.
-	repo := flaky.New(pg, flakyCustomer, 2)
+	var repo consumer.OrderRepository = pg
+	// Demo failure injection, off unless FLAKY_CUSTOMER_ID is set: that
+	// customer's saves fail transiently on attempts 1-2 and succeed on 3.
+	if flakyCustomer := env.Or("FLAKY_CUSTOMER_ID", ""); flakyCustomer != "" {
+		slog.Warn("failure injection enabled", "customer_id", flakyCustomer)
+		repo = flaky.New(pg, flakyCustomer, 2)
+	}
 
 	kcfg := kafka.ConfigFromEnv()
 	dlq, err := kafka.NewPublisher(kcfg) // traced: the DLQ hop stays in the trace
@@ -64,14 +67,14 @@ func run() error {
 	}
 	defer dlq.Close()
 
-	sub, err := kafka.NewSubscriber(kcfg, envOr("CONSUMER_GROUP", serviceName))
+	sub, err := kafka.NewSubscriber(kcfg, env.Or("CONSUMER_GROUP", serviceName))
 	if err != nil {
 		return err
 	}
 	defer sub.Close()
 
-	topic := envOr("ORDER_EVENTS_TOPIC", "order.events")
-	dlqTopic := envOr("ORDER_EVENTS_DLQ_TOPIC", "order.events.dlq")
+	topic := env.Or("ORDER_EVENTS_TOPIC", "order.events")
+	dlqTopic := env.Or("ORDER_EVENTS_DLQ_TOPIC", "order.events.dlq")
 	h := messaging.NewRetryHandler(newHandler(consumer.NewService(repo)), messaging.RetryConfig{
 		MaxAttempts: 3,                      // gaps 200ms, 400ms; the 3rd failure is dead-lettered
 		Backoff:     200 * time.Millisecond, // doubles after each failed attempt
@@ -86,11 +89,4 @@ func run() error {
 	err = sub.Subscribe(ctx, topic, h)
 	slog.Info("stopped, closing subscriber and pool, flushing telemetry", "service", serviceName)
 	return err
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }
