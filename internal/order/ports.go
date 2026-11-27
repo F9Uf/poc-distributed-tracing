@@ -24,3 +24,8 @@ type InventoryPort interface {
 type PaymentPort interface {
 	Charge(ctx context.Context, orderID, customerID string, amount float64) error
 }
+
+// EventPublisherPort is the driven port that announces order outcomes.
+type EventPublisherPort interface {
+	PublishOrderEvent(ctx context.Context, e Event) error
+}

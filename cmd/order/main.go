@@ -14,7 +14,9 @@ import (
 	"github.com/F9Uf/poc-distributed-tracing/internal/order"
 	"github.com/F9Uf/poc-distributed-tracing/internal/order/httpinventory"
 	"github.com/F9Uf/poc-distributed-tracing/internal/order/httppayment"
+	"github.com/F9Uf/poc-distributed-tracing/internal/order/kafkaevents"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/httpserver"
+	"github.com/F9Uf/poc-distributed-tracing/internal/platform/messaging/kafka"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/telemetry"
 )
 
@@ -50,7 +52,13 @@ func run() error {
 	slog.Info("starting", "service", serviceName, "addr", addr)
 	inventory := httpinventory.New(envOr("INVENTORY_URL", "http://localhost:8081"))
 	payment := httppayment.New(envOr("PAYMENT_URL", "http://localhost:8082"))
-	svc := order.NewService(inventory, payment, otel.Tracer(serviceName))
+	publisher, err := kafka.NewPublisher(kafka.ConfigFromEnv())
+	if err != nil {
+		return err
+	}
+	defer publisher.Close()
+	events := kafkaevents.New(publisher, envOr("ORDER_EVENTS_TOPIC", "order.events"))
+	svc := order.NewService(inventory, payment, events, otel.Tracer(serviceName))
 	err = httpserver.Run(ctx, newRouter(svc, nil), addr)
 	slog.Info("stopped, flushing telemetry", "service", serviceName)
 	return err

@@ -27,6 +27,11 @@ func (f *fakeInventory) Reserve(ctx context.Context, _, _ string, _ int) error {
 
 func (f *fakeInventory) Release(context.Context, string) error { return nil }
 
+// nopEvents discards order events.
+type nopEvents struct{}
+
+func (nopEvents) PublishOrderEvent(context.Context, order.Event) error { return nil }
+
 // fakePayment is a stub PaymentPort; chargeErr simulates downstream results.
 type fakePayment struct {
 	chargeErr error
@@ -47,7 +52,7 @@ func newTestServerWith(t *testing.T, inv order.InventoryPort, pay order.PaymentP
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(t.Context()) })
-	svc := order.NewService(inv, pay, tp.Tracer("order-service"))
+	svc := order.NewService(inv, pay, nopEvents{}, tp.Tracer("order-service"))
 	return newRouter(svc, tp), rec, inv
 }
 
@@ -159,7 +164,7 @@ func TestPostOrdersDeclinedRecordsCompensateSpan(t *testing.T) {
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(t.Context()) })
-	svc := order.NewService(&fakeInventory{}, &fakePayment{chargeErr: order.ErrPaymentDeclined}, tp.Tracer("order-service"))
+	svc := order.NewService(&fakeInventory{}, &fakePayment{chargeErr: order.ErrPaymentDeclined}, nopEvents{}, tp.Tracer("order-service"))
 	srv := newRouter(svc, tp)
 
 	postOrder(srv, validOrder)
