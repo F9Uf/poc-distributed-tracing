@@ -3,6 +3,7 @@ package consumer_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -113,5 +114,18 @@ func TestRepositoryFailureIsReturned(t *testing.T) {
 	err := consumer.NewService(&fakeRepo{err: boom}).HandleOrderEvent(context.Background(), createdEvent())
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want it to wrap %v", err, boom)
+	}
+}
+
+func TestOnlyInvalidAndRejectedEventsArePermanentFailures(t *testing.T) {
+	cases := map[error]bool{
+		fmt.Errorf("wrap: %w", consumer.ErrInvalidEvent): true,
+		fmt.Errorf("wrap: %w", consumer.ErrRejected):     true,
+		errors.New("connection reset"):                   false,
+	}
+	for err, want := range cases {
+		if got := consumer.IsPermanent(err); got != want {
+			t.Errorf("IsPermanent(%v) = %v, want %v", err, got, want)
+		}
 	}
 }

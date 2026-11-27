@@ -219,6 +219,39 @@ func RunContract(t *testing.T, factory Factory) {
 		}
 	})
 
+	t.Run("a failing handler stops the subscription with its error, leaving the message uncommitted", func(t *testing.T) {
+		f := newFixture(t, factory)
+		topic := uniqueTopic(t)
+		boom := errors.New("boom")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		calls := make(chan struct{}, 16)
+		done := make(chan error, 1)
+		go func() {
+			done <- f.sub.Subscribe(ctx, topic, func(context.Context, messaging.Message) error {
+				calls <- struct{}{}
+				return boom
+			})
+		}()
+
+		for _, v := range []string{"first", "second"} {
+			if err := f.pub.Publish(context.Background(), messaging.Message{Topic: topic, Key: "k", Value: []byte(v)}); err != nil {
+				t.Fatalf("Publish: %v", err)
+			}
+		}
+		select {
+		case err := <-done:
+			if !errors.Is(err, boom) {
+				t.Fatalf("Subscribe returned %v, want it to wrap the handler error", err)
+			}
+		case <-time.After(Timeout):
+			t.Fatalf("Subscribe did not return within %s after the handler failed", Timeout)
+		}
+		if n := len(calls); n != 1 {
+			t.Errorf("handler called %d times, want 1 (no delivery after the failure)", n)
+		}
+	})
+
 	t.Run("publish does not mutate the caller's headers", func(t *testing.T) {
 		f := newFixture(t, factory)
 		headers := map[string]string{"x-custom": "kept"}

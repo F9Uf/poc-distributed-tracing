@@ -4,10 +4,13 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -60,7 +63,7 @@ ON CONFLICT (id) DO NOTHING`
 // redelivered event leaves its row untouched.
 func (r *Repository) Save(ctx context.Context, rec consumer.Record) error {
 	o, e := rec.Order, rec.Event
-	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+	return classify(pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, upsertOrder,
 			o.ID, o.CustomerID, o.ItemSKU, o.Quantity, o.Amount, string(o.Status), o.TraceID); err != nil {
 			return fmt.Errorf("upsert order: %w", err)
@@ -69,7 +72,18 @@ func (r *Repository) Save(ctx context.Context, rec consumer.Record) error {
 			return fmt.Errorf("insert order event: %w", err)
 		}
 		return nil
-	})
+	}))
+}
+
+// classify wraps integrity constraint violations (SQLSTATE class 23: check,
+// not-null, unique, foreign key) with consumer.ErrRejected: the same row will
+// be refused again, so they are not retried. Everything else stays transient.
+func classify(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "23") {
+		return fmt.Errorf("%w: %w", consumer.ErrRejected, err)
+	}
+	return err
 }
 
 // tracer adds db.statement (the classic semconv key) next to otelpgx's

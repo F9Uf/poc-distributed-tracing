@@ -84,6 +84,7 @@ services:
       KAFKA_CLIENT: franzgo
       KAFKA_BROKERS: kafka:9092
       ORDER_EVENTS_TOPIC: order.events
+      ORDER_EVENTS_DLQ_TOPIC: order.events.dlq
       CONSUMER_GROUP: order-consumer
       DATABASE_URL: postgres://orders:orders@postgres:5432/orders?sslmode=disable
     depends_on:
