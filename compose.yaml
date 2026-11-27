@@ -74,6 +74,24 @@ services:
     depends_on:
       collector-ready: { condition: service_completed_successfully }
 
+  order-consumer:
+    <<: *go-service
+    build:
+      context: .
+      args: { SERVICE: consumer }
+    environment:
+      <<: *otel-env
+      KAFKA_CLIENT: franzgo
+      KAFKA_BROKERS: kafka:9092
+      ORDER_EVENTS_TOPIC: order.events
+      CONSUMER_GROUP: order-consumer
+      DATABASE_URL: postgres://orders:orders@postgres:5432/orders?sslmode=disable
+    depends_on:
+      collector-ready: { condition: service_completed_successfully }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+
   # ------------------------------------------------------------------- kafka
   # Single KRaft broker (no ZooKeeper). Containers use kafka:9092; the host
   # uses localhost:${KAFKA_PORT:-9094}.
@@ -133,6 +151,25 @@ services:
       timeout: 5s
       retries: 30
       start_period: 20s
+
+  # ---------------------------------------------------------------- postgres
+  # Schema comes from deploy/postgres/init.sql on first start (empty volume).
+  postgres:
+    image: postgres:17.12-alpine3.23
+    environment:
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders
+      POSTGRES_DB: orders
+    volumes:
+      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+      - postgres-data:/var/lib/postgresql/data
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U orders -d orders || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
 
   # ----------------------------------------------------------- observability
   opensearch:
@@ -221,3 +258,6 @@ services:
     depends_on:
       otel-collector: { condition: service_started }
     restart: "no"
+
+volumes:
+  postgres-data:
