@@ -72,13 +72,27 @@ The flaky failure injection is a demo switch, off by default in the code: the co
 2. Paste the `trace_id` printed by `make scenarios` into the search box (or filter by `traceId`) and open the trace to see the waterfall; error spans are red. The **Services** view shows the service map.
 3. For logs, open **Discover**, pick the saved search **Trace-correlated logs** (index pattern `otel-logs*`) and filter `traceId:<id>`. Each log line carries the trace and span id it was written in.
 
+The **Services** view lists the four services and draws the service map (order-service calls inventory-service and payment-service, and publishes to order-consumer through Kafka). The map and table fill in about 3 minutes after the first requests, so they can look empty at first.
+
+![Service map: order-service connected to inventory-service, payment-service and order-consumer](docs/images/service-map.png)
+
+The **Traces** view lists spans for the selected time range (default: last 5 minutes). Error spans show `Yes` in the Errors column.
+
+![Traces list in Trace Analytics](docs/images/traces-list.png)
+
 What to look for per scenario (span names as emitted):
 
 - **happy**: `POST /orders` (order-service) -> `place order` -> `HTTP POST` -> `POST /inventory/reserve`, then `HTTP POST` -> `POST /payments/charge`, then `send order.events` (PRODUCER) -> `process order.events` (CONSUMER, order-consumer) -> `attempt 1` -> Postgres spans (`BEGIN`, `INSERT`, `COMMIT`). Four services, one trace.
+
+  ![Happy-path trace waterfall: one trace across order-service, inventory-service, payment-service and order-consumer](docs/images/trace-happy.png)
+
 - **out_of_stock**: `POST /inventory/reserve` is an error (409) and so is `place order`; no payment call. `send order.events` still happens (an `order.failed` event) and the consumer stores a `FAILED` row.
 - **declined**: `POST /payments/charge` is an error (402), followed by `compensate order` -> `POST /inventory/release` (the compensating call), then the `order.failed` publish.
 - **timeout**: the order-service `HTTP POST` client span to payment is an error with `error.type = context.deadlineExceededError` after 2s; the payment server span also ends in error once the caller hangs up. Then `compensate order` / release and the `order.failed` publish. `POST /orders` returns 504.
 - **poison**: `process order.events` and `attempt 1` are errors (the `INSERT` fails, then `ROLLBACK`). There are no further attempts because the error is classified permanent; a `send order.events.dlq` PRODUCER span in the same trace carries the dead letter. No row is written to `orders`. Inspect the DLQ message and its `dlq.*` headers in Kafka UI, topic `order.events.dlq`.
+
+  ![Poison trace waterfall: the API returned 201, but process order.events and attempt 1 are errors in order-consumer](docs/images/trace-poison.png)
+
 - **flaky**: sibling spans `attempt 1` and `attempt 2` (errors) and `attempt 3` (ok) under `process order.events`, with visible gaps of 200 ms and 400 ms, then the Postgres inserts.
 
 Postgres rows carry the trace id: `docker compose exec postgres psql -U orders -d orders -c "select id,status,trace_id from orders order by created_at desc limit 10"`.
