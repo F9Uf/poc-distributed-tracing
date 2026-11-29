@@ -1,0 +1,3 @@
+{"type":"index-pattern","id":"otel-spans","attributes":{"title":"otel-v1-apm-span-*","timeFieldName":"startTime"}}
+{"type":"index-pattern","id":"otel-logs","attributes":{"title":"otel-logs*","timeFieldName":"time"}}
+{"type":"search","id":"trace-correlated-logs","attributes":{"title":"Trace-correlated logs","description":"All service logs; filter with traceId:\"<id>\"","columns":["serviceName","severityText","body","traceId","spanId"],"sort":[["time","desc"]],"kibanaSavedObjectMeta":{"searchSourceJSON":"{\"query\":{\"query\":\"\",\"language\":\"kuery\"},\"filter\":[],\"indexRefName\":\"kibanaSavedObjectMeta.searchSourceJSON.index\"}"}},"references":[{"name":"kibanaSavedObjectMeta.searchSourceJSON.index","type":"index-pattern","id":"otel-logs"}]}

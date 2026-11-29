@@ -1,0 +1,261 @@
+{
+  "info": {
+    "name": "poc-distributed-tracing scenarios",
+    "description": "Fires the six demo scenarios at order-service. Set base_url (default http://localhost:8080). Each response carries the trace_id to look up in OpenSearch Dashboards.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080"
+    }
+  ],
+  "item": [
+    {
+      "name": "happy",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"happy: HTTP 201\", function () { pm.response.to.have.status(201); });",
+              "pm.test(\"happy: response carries a 32-hex trace_id\", function () {",
+              "  var id = pm.response.json().trace_id;",
+              "  pm.expect(id).to.match(/^[0-9a-f]{32}$/);",
+              "  console.log(\"happy trace_id=\" + id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_id\": \"cust-1\",\n  \"item_sku\": \"SKU-001\",\n  \"quantity\": 1,\n  \"amount\": 50\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/orders",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "orders"
+          ]
+        }
+      }
+    },
+    {
+      "name": "out_of_stock",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"out_of_stock: HTTP 409\", function () { pm.response.to.have.status(409); });",
+              "pm.test(\"out_of_stock: response carries a 32-hex trace_id\", function () {",
+              "  var id = pm.response.json().trace_id;",
+              "  pm.expect(id).to.match(/^[0-9a-f]{32}$/);",
+              "  console.log(\"out_of_stock trace_id=\" + id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_id\": \"cust-1\",\n  \"item_sku\": \"SKU-RARE\",\n  \"quantity\": 2,\n  \"amount\": 50\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/orders",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "orders"
+          ]
+        }
+      }
+    },
+    {
+      "name": "declined",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"declined: HTTP 402\", function () { pm.response.to.have.status(402); });",
+              "pm.test(\"declined: response carries a 32-hex trace_id\", function () {",
+              "  var id = pm.response.json().trace_id;",
+              "  pm.expect(id).to.match(/^[0-9a-f]{32}$/);",
+              "  console.log(\"declined trace_id=\" + id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_id\": \"cust-1\",\n  \"item_sku\": \"SKU-001\",\n  \"quantity\": 1,\n  \"amount\": 20000\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/orders",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "orders"
+          ]
+        }
+      }
+    },
+    {
+      "name": "timeout",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"timeout: HTTP 504\", function () { pm.response.to.have.status(504); });",
+              "pm.test(\"timeout: response carries a 32-hex trace_id\", function () {",
+              "  var id = pm.response.json().trace_id;",
+              "  pm.expect(id).to.match(/^[0-9a-f]{32}$/);",
+              "  console.log(\"timeout trace_id=\" + id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_id\": \"cust-slow\",\n  \"item_sku\": \"SKU-001\",\n  \"quantity\": 1,\n  \"amount\": 50\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/orders",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "orders"
+          ]
+        }
+      }
+    },
+    {
+      "name": "poison",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"poison: HTTP 201\", function () { pm.response.to.have.status(201); });",
+              "pm.test(\"poison: response carries a 32-hex trace_id\", function () {",
+              "  var id = pm.response.json().trace_id;",
+              "  pm.expect(id).to.match(/^[0-9a-f]{32}$/);",
+              "  console.log(\"poison trace_id=\" + id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_id\": \"cust-poison\",\n  \"item_sku\": \"SKU-001\",\n  \"quantity\": 1,\n  \"amount\": 50\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/orders",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "orders"
+          ]
+        }
+      }
+    },
+    {
+      "name": "flaky",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"flaky: HTTP 201\", function () { pm.response.to.have.status(201); });",
+              "pm.test(\"flaky: response carries a 32-hex trace_id\", function () {",
+              "  var id = pm.response.json().trace_id;",
+              "  pm.expect(id).to.match(/^[0-9a-f]{32}$/);",
+              "  console.log(\"flaky trace_id=\" + id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer_id\": \"cust-flaky\",\n  \"item_sku\": \"SKU-001\",\n  \"quantity\": 1,\n  \"amount\": 50\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/orders",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "orders"
+          ]
+        }
+      }
+    }
+  ]
+}

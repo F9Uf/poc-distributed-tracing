@@ -1,0 +1,265 @@
+# Distributed tracing POC. Start with `make up`.
+# Host ports can be overridden with env vars (see the defaults below).
+name: poc-distributed-tracing
+
+x-go-service: &go-service
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment: &otel-env
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    OTEL_EXPORTER_OTLP_INSECURE: "true"
+  stop_grace_period: 15s
+  restart: unless-stopped
+
+services:
+  # ---------------------------------------------------------------- services
+  order-service:
+    <<: *go-service
+    build:
+      context: .
+      args: { SERVICE: order }
+    environment:
+      <<: *otel-env
+      PORT: "8080"
+      INVENTORY_URL: http://inventory-service:8081
+      PAYMENT_URL: http://payment-service:8082
+      KAFKA_CLIENT: franzgo
+      KAFKA_BROKERS: kafka:9092
+      ORDER_EVENTS_TOPIC: order.events
+    ports: ["${ORDER_SERVICE_PORT:-8080}:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      collector-ready: { condition: service_completed_successfully }
+      inventory-service: { condition: service_healthy }
+      payment-service: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+
+  inventory-service:
+    <<: *go-service
+    build:
+      context: .
+      args: { SERVICE: inventory }
+    environment:
+      <<: *otel-env
+      PORT: "8081"
+    ports: ["${INVENTORY_SERVICE_PORT:-8081}:8081"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/healthz >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      collector-ready: { condition: service_completed_successfully }
+
+  payment-service:
+    <<: *go-service
+    build:
+      context: .
+      args: { SERVICE: payment }
+    environment:
+      <<: *otel-env
+      PORT: "8082"
+    ports: ["${PAYMENT_SERVICE_PORT:-8082}:8082"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/healthz >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      collector-ready: { condition: service_completed_successfully }
+
+  order-consumer:
+    <<: *go-service
+    build:
+      context: .
+      args: { SERVICE: consumer }
+    environment:
+      <<: *otel-env
+      KAFKA_CLIENT: franzgo
+      KAFKA_BROKERS: kafka:9092
+      ORDER_EVENTS_TOPIC: order.events
+      ORDER_EVENTS_DLQ_TOPIC: order.events.dlq
+      CONSUMER_GROUP: order-consumer
+      FLAKY_CUSTOMER_ID: cust-flaky # demo failure injection; unset to disable
+      DATABASE_URL: postgres://orders:orders@postgres:5432/orders?sslmode=disable
+    depends_on:
+      collector-ready: { condition: service_completed_successfully }
+      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+
+  # ------------------------------------------------------------------- kafka
+  # Single KRaft broker (no ZooKeeper). Containers use kafka:9092; the host
+  # uses localhost:${KAFKA_PORT:-9094}.
+  kafka:
+    image: apache/kafka:4.3.2
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_PORT:-9094}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
+    ports: ["${KAFKA_PORT:-9094}:9094"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 15s
+
+  # One-shot: create the topics. Idempotent (--if-not-exists).
+  kafka-init:
+    image: apache/kafka:4.3.2
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        for t in order.events order.events.dlq; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic "$$t" --partitions 3 --replication-factor 1
+        done
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
+    depends_on:
+      kafka: { condition: service_healthy }
+    restart: "no"
+
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.5.1
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "false"
+      JAVA_OPTS: "-Xms128m -Xmx256m"
+    ports: ["${KAFKA_UI_PORT:-8090}:8080"]
+    depends_on:
+      kafka: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # ---------------------------------------------------------------- postgres
+  # Schema comes from deploy/postgres/init.sql on first start (empty volume).
+  postgres:
+    image: postgres:17.12-alpine3.23
+    environment:
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders
+      POSTGRES_DB: orders
+    volumes:
+      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+      - postgres-data:/var/lib/postgresql/data
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U orders -d orders || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  # ----------------------------------------------------------- observability
+  opensearch:
+    image: opensearchproject/opensearch:3.10.0
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g"
+      bootstrap.memory_lock: "true"
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    ports: ["${OPENSEARCH_PORT:-9200}:9200"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:3.10.0
+    environment:
+      OPENSEARCH_HOSTS: '["http://opensearch:9200"]'
+      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
+    ports: ["${DASHBOARDS_PORT:-5601}:5601"]
+    depends_on:
+      opensearch: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status | grep -q '\"state\":\"green\"' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  # One-shot: index patterns (spans, logs) + saved log search. Idempotent.
+  dashboards-init:
+    image: curlimages/curl:8.23.0
+    volumes:
+      - ./deploy/dashboards/saved-objects.ndjson:/provision/saved-objects.ndjson:ro
+    command:
+      - -fsS
+      - -w
+      - "\n"
+      - -X
+      - POST
+      - http://opensearch-dashboards:5601/api/saved_objects/_import?overwrite=true
+      - -H
+      - "osd-xsrf: true"
+      - --form
+      - file=@/provision/saved-objects.ndjson
+    depends_on:
+      opensearch-dashboards: { condition: service_healthy }
+    restart: "no"
+
+  data-prepper:
+    image: opensearchproject/data-prepper:2.17.1
+    volumes:
+      - ./deploy/data-prepper/pipelines.yaml:/usr/share/data-prepper/pipelines/pipelines.yaml:ro
+      - ./deploy/data-prepper/data-prepper-config.yaml:/usr/share/data-prepper/config/data-prepper-config.yaml:ro
+    depends_on:
+      opensearch: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:4900/list >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./deploy/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      data-prepper: { condition: service_healthy }
+
+  # The collector image is distroless (no shell/curl), so it can't run its own
+  # healthcheck. This one-shot polls its health_check extension; services
+  # depend on it completing, which gives a real "collector is healthy" gate.
+  collector-ready:
+    image: curlimages/curl:8.23.0
+    entrypoint: ["sh", "-c"]
+    command: ["for i in $$(seq 1 60); do curl -fsS http://otel-collector:13133/ >/dev/null && exit 0; sleep 1; done; exit 1"]
+    depends_on:
+      otel-collector: { condition: service_started }
+    restart: "no"
+
+volumes:
+  postgres-data:
