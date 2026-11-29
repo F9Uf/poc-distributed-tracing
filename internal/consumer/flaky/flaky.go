@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"sync"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer"
 )
 
@@ -47,6 +50,10 @@ func (r *Repository) Save(ctx context.Context, rec consumer.Record) error {
 	}
 	r.mu.Unlock()
 	if n <= r.failures {
+		// No span of its own: mark the caller's span (the service span) so the
+		// injected failure is visible next to the attempt that hit it.
+		trace.SpanFromContext(ctx).AddEvent("failure injected", trace.WithAttributes(
+			attribute.Int("flaky.attempt", n), attribute.Int("flaky.failures", r.failures)))
 		return fmt.Errorf("attempt %d for event %s: %w", n, rec.Event.ID, ErrUnavailable)
 	}
 	return r.next.Save(ctx, rec)

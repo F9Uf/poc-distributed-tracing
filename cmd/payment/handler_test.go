@@ -18,7 +18,7 @@ func newTestServer(t *testing.T) (http.Handler, *tracetest.SpanRecorder) {
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(t.Context()) })
-	return newRouter(payment.NewService(0), tp), rec
+	return newRouter(payment.NewService(0, tp.Tracer(serviceName)), tp), rec
 }
 
 func charge(srv http.Handler, body string) *httptest.ResponseRecorder {
@@ -46,10 +46,27 @@ func TestChargeOverLimitReturns402AndMarksSpanError(t *testing.T) {
 	if !strings.Contains(res.Body.String(), `"error":"payment declined"`) {
 		t.Errorf("body = %s, want error payment declined", res.Body)
 	}
-	spans := rec.Ended()
-	if len(spans) != 1 || spans[0].Status().Code != codes.Error {
-		t.Errorf("want one span with error status, got %d spans", len(spans))
+	server := spanNamed(t, rec, "POST /payments/charge")
+	svc := spanNamed(t, rec, "charge payment")
+	if svc.Parent().SpanID() != server.SpanContext().SpanID() {
+		t.Errorf("charge payment is not a child of the server span")
 	}
+	for _, s := range []sdktrace.ReadOnlySpan{server, svc} {
+		if s.Status().Code != codes.Error {
+			t.Errorf("%s status = %v, want Error", s.Name(), s.Status().Code)
+		}
+	}
+}
+
+func spanNamed(t *testing.T, rec *tracetest.SpanRecorder, name string) sdktrace.ReadOnlySpan {
+	t.Helper()
+	for _, s := range rec.Ended() {
+		if s.Name() == name {
+			return s
+		}
+	}
+	t.Fatalf("no span named %q", name)
+	return nil
 }
 
 func TestChargeRecordsCustomerIDFromBaggageOnSpan(t *testing.T) {
@@ -60,14 +77,11 @@ func TestChargeRecordsCustomerIDFromBaggageOnSpan(t *testing.T) {
 	req.Header.Set("baggage", "customer.id=cust-77")
 	srv.ServeHTTP(httptest.NewRecorder(), req)
 
-	spans := rec.Ended()
-	if len(spans) != 1 {
-		t.Fatalf("got %d spans, want 1", len(spans))
-	}
-	for _, a := range spans[0].Attributes() {
+	server := spanNamed(t, rec, "POST /payments/charge")
+	for _, a := range server.Attributes() {
 		if string(a.Key) == "customer.id" && a.Value.AsString() == "cust-77" {
 			return
 		}
 	}
-	t.Fatalf("span attributes %v lack customer.id=cust-77", spans[0].Attributes())
+	t.Fatalf("span attributes %v lack customer.id=cust-77", server.Attributes())
 }

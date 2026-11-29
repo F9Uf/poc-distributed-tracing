@@ -82,7 +82,30 @@ The **Traces** view lists spans for the selected time range (default: last 5 min
 
 What to look for per scenario (span names as emitted):
 
-- **happy**: `POST /orders` (order-service) -> `place order` -> `HTTP POST` -> `POST /inventory/reserve`, then `HTTP POST` -> `POST /payments/charge`, then `send order.events` (PRODUCER) -> `process order.events` (CONSUMER, order-consumer) -> `attempt 1` -> Postgres spans (`BEGIN`, `INSERT`, `COMMIT`). Four services, one trace.
+- **happy**: every layer of every service is a span, so the waterfall reads handler -> service -> adapter -> transport:
+
+  ```
+  POST /orders                         order-service   (Echo handler)
+    place order                                        (order.Service)
+      httpinventory.Reserve                            (driven adapter)
+        HTTP POST                                      (otelhttp client)
+          POST /inventory/reserve      inventory-service (handler)
+            reserve stock                              (inventory.Service)
+              memstock.Take                            (repository)
+      httppayment.Charge
+        HTTP POST
+          POST /payments/charge        payment-service
+            charge payment                             (payment.Service)
+      kafkaevents.PublishOrderEvent
+        send order.events                              (PRODUCER)
+          process order.events         order-consumer  (CONSUMER)
+            attempt 1                                  (retry handler)
+              handle order event                       (consumer.Service)
+                postgres.Save                          (repository)
+                  pool.acquire, BEGIN, INSERT, COMMIT  (otelpgx)
+  ```
+
+  Four services, one trace. Domain services get a `trace.Tracer` injected; adapters use the global provider (overridable with `WithTracerProvider` in tests). Failing layers end with Error status, so on an error path the red spans show how deep the failure went.
 
   ![Happy-path trace waterfall: one trace across order-service, inventory-service, payment-service and order-consumer](docs/images/trace-happy.png)
 

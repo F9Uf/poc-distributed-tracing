@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/F9Uf/poc-distributed-tracing/internal/payment"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/env"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/httpserver"
@@ -48,7 +50,7 @@ func run() error {
 
 	addr := ":" + env.Or("PORT", "8082")
 	slog.Info("starting", "service", serviceName, "addr", addr)
-	err = httpserver.Run(ctx, newRouter(payment.NewService(slowDelay), nil), addr)
+	err = httpserver.Run(ctx, newRouter(payment.NewService(slowDelay, otel.Tracer(serviceName)), nil), addr)
 	slog.Info("stopped, flushing telemetry", "service", serviceName)
 	return err
 }

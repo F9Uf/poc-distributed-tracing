@@ -6,18 +6,22 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace/noop"
+
 	"github.com/F9Uf/poc-distributed-tracing/internal/payment"
 )
 
+var testTracer = noop.NewTracerProvider().Tracer("test")
+
 func TestChargeApprovesAmountAtOrBelowLimit(t *testing.T) {
-	svc := payment.NewService(0)
+	svc := payment.NewService(0, testTracer)
 	if err := svc.Charge(context.Background(), "o-1", "cust-1", 10000); err != nil {
 		t.Fatalf("Charge(10000) = %v, want approved", err)
 	}
 }
 
 func TestChargeDeclinesAmountAboveLimit(t *testing.T) {
-	svc := payment.NewService(0)
+	svc := payment.NewService(0, testTracer)
 	err := svc.Charge(context.Background(), "o-1", "cust-1", 10000.01)
 	if !errors.Is(err, payment.ErrDeclined) {
 		t.Fatalf("Charge(10000.01) = %v, want ErrDeclined", err)
@@ -26,7 +30,7 @@ func TestChargeDeclinesAmountAboveLimit(t *testing.T) {
 
 func TestChargeSlowCustomerWaitsBeforeApproving(t *testing.T) {
 	const delay = 50 * time.Millisecond
-	svc := payment.NewService(delay)
+	svc := payment.NewService(delay, testTracer)
 
 	start := time.Now()
 	if err := svc.Charge(context.Background(), "o-1", payment.SlowCustomerID, 10); err != nil {
@@ -38,7 +42,7 @@ func TestChargeSlowCustomerWaitsBeforeApproving(t *testing.T) {
 }
 
 func TestChargeSlowCustomerStopsWhenContextCancelled(t *testing.T) {
-	svc := payment.NewService(10 * time.Second)
+	svc := payment.NewService(10*time.Second, testTracer)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 

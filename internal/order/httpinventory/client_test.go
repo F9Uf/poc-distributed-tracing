@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -91,4 +92,35 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestReserveSpanParentsHTTPClientSpanAndRecordsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+	}))
+	t.Cleanup(srv.Close)
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	c := httpinventory.New(srv.URL, httpinventory.WithTracerProvider(tp))
+
+	_ = c.Reserve(context.Background(), "o-1", "SKU-RARE", 2)
+
+	var adapter, client sdktrace.ReadOnlySpan
+	for _, s := range rec.Ended() {
+		switch s.Name() {
+		case "httpinventory.Reserve":
+			adapter = s
+		case "HTTP POST":
+			client = s
+		}
+	}
+	if adapter == nil || client == nil {
+		t.Fatalf("spans = %v, want httpinventory.Reserve and HTTP POST", rec.Ended())
+	}
+	if client.Parent().SpanID() != adapter.SpanContext().SpanID() {
+		t.Error("HTTP POST is not a child of httpinventory.Reserve")
+	}
+	if adapter.Status().Code != codes.Error {
+		t.Errorf("adapter status = %v, want Error", adapter.Status().Code)
+	}
 }

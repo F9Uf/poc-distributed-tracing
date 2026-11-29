@@ -20,7 +20,10 @@ func newTestServer(t *testing.T) (http.Handler, *tracetest.SpanRecorder) {
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	t.Cleanup(func() { _ = tp.Shutdown(t.Context()) })
-	svc := inventory.NewService(memstock.New(map[string]int{"SKU-001": 1000, "SKU-RARE": 1}))
+	svc := inventory.NewService(
+		memstock.New(map[string]int{"SKU-001": 1000, "SKU-RARE": 1}, memstock.WithTracerProvider(tp)),
+		tp.Tracer(serviceName),
+	)
 	return newRouter(svc, tp), rec
 }
 
@@ -53,12 +56,42 @@ func TestReserveReturns409AndMarksSpanErrorWhenOutOfStock(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || body.Error != "out of stock" {
 		t.Errorf("body = %s, want error \"out of stock\"", res.Body)
 	}
-	spans := rec.Ended()
-	if len(spans) != 1 {
-		t.Fatalf("got %d spans, want 1", len(spans))
+	server := spanNamed(t, rec, "POST /inventory/reserve")
+	svc := spanNamed(t, rec, "reserve stock")
+	repo := spanNamed(t, rec, "memstock.Take")
+	assertChild(t, svc, server)
+	assertChild(t, repo, svc)
+	for _, s := range []sdktrace.ReadOnlySpan{server, svc, repo} {
+		if s.Status().Code != codes.Error {
+			t.Errorf("%s status = %v, want Error", s.Name(), s.Status().Code)
+		}
 	}
-	if spans[0].Status().Code != codes.Error {
-		t.Errorf("span status = %v, want Error", spans[0].Status().Code)
+}
+
+func TestReleaseTracesEveryLayer(t *testing.T) {
+	srv, rec := newTestServer(t)
+	post(t, srv, "/inventory/release", `{"order_id":"o-1"}`)
+	server := spanNamed(t, rec, "POST /inventory/release")
+	svc := spanNamed(t, rec, "release stock")
+	assertChild(t, svc, server)
+	assertChild(t, spanNamed(t, rec, "memstock.Return"), svc)
+}
+
+func spanNamed(t *testing.T, rec *tracetest.SpanRecorder, name string) sdktrace.ReadOnlySpan {
+	t.Helper()
+	for _, s := range rec.Ended() {
+		if s.Name() == name {
+			return s
+		}
+	}
+	t.Fatalf("no span named %q", name)
+	return nil
+}
+
+func assertChild(t *testing.T, child, parent sdktrace.ReadOnlySpan) {
+	t.Helper()
+	if child.Parent().SpanID() != parent.SpanContext().SpanID() {
+		t.Errorf("%q parent = %s, want %q (%s)", child.Name(), child.Parent().SpanID(), parent.Name(), parent.SpanContext().SpanID())
 	}
 }
 
@@ -88,14 +121,11 @@ func TestReserveRecordsCustomerIDFromBaggageOnSpan(t *testing.T) {
 	req.Header.Set("baggage", "customer.id=cust-77")
 	srv.ServeHTTP(httptest.NewRecorder(), req)
 
-	spans := rec.Ended()
-	if len(spans) != 1 {
-		t.Fatalf("got %d spans, want 1", len(spans))
-	}
-	for _, a := range spans[0].Attributes() {
+	server := spanNamed(t, rec, "POST /inventory/reserve")
+	for _, a := range server.Attributes() {
 		if string(a.Key) == "customer.id" && a.Value.AsString() == "cust-77" {
 			return
 		}
 	}
-	t.Fatalf("span attributes %v lack customer.id=cust-77", spans[0].Attributes())
+	t.Fatalf("span attributes %v lack customer.id=cust-77", server.Attributes())
 }

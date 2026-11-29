@@ -6,12 +6,15 @@ import (
 	"testing"
 
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/messaging"
 )
 
 type fakeRepo struct{ saved []consumer.Record }
+
+var testTracer = noop.NewTracerProvider().Tracer("test")
 
 func (f *fakeRepo) Save(_ context.Context, r consumer.Record) error {
 	f.saved = append(f.saved, r)
@@ -38,7 +41,7 @@ const createdJSON = `{"event_id":"11111111-1111-1111-1111-111111111111","event_t
 
 func TestHandlerPersistsDecodedEventWithCurrentTraceID(t *testing.T) {
 	repo := &fakeRepo{}
-	h := newHandler(consumer.NewService(repo))
+	h := newHandler(consumer.NewService(repo, testTracer))
 	ctx := ctxInTrace(t, "4bf92f3577b34da6a3ce4e1c4d3e3c1a")
 
 	err := h(ctx, messaging.Message{Topic: "order.events", Key: "22222222-2222-2222-2222-222222222222", Value: []byte(createdJSON)})
@@ -64,7 +67,7 @@ func TestHandlerPersistsDecodedEventWithCurrentTraceID(t *testing.T) {
 
 func TestHandlerRejectsMalformedPayloadAsInvalid(t *testing.T) {
 	repo := &fakeRepo{}
-	h := newHandler(consumer.NewService(repo))
+	h := newHandler(consumer.NewService(repo, testTracer))
 
 	err := h(context.Background(), messaging.Message{Topic: "order.events", Value: []byte("not json")})
 	if !errors.Is(err, consumer.ErrInvalidEvent) {

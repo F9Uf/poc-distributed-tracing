@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer"
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer/flaky"
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer/postgres"
@@ -75,7 +77,7 @@ func run() error {
 
 	topic := env.Or("ORDER_EVENTS_TOPIC", "order.events")
 	dlqTopic := env.Or("ORDER_EVENTS_DLQ_TOPIC", "order.events.dlq")
-	h := messaging.NewRetryHandler(newHandler(consumer.NewService(repo)), messaging.RetryConfig{
+	h := messaging.NewRetryHandler(newHandler(consumer.NewService(repo, otel.Tracer(serviceName))), messaging.RetryConfig{
 		MaxAttempts: 3,                      // gaps 200ms, 400ms; the 3rd failure is dead-lettered
 		Backoff:     200 * time.Millisecond, // doubles after each failed attempt
 		Permanent:   consumer.IsPermanent,

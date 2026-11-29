@@ -3,126 +3,220 @@
     "serviceName": "order-service",
     "name": "POST /orders",
     "kind": "SPAN_KIND_SERVER",
-    "startTime": "2026-11-27T16:37:41.073335394Z",
+    "startTime": "2026-11-29T09:10:27.894743006Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-service",
     "name": "place order",
     "kind": "SPAN_KIND_INTERNAL",
-    "startTime": "2026-11-27T16:37:41.073365436Z",
+    "startTime": "2026-11-29T09:10:27.894856048Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
+  },
+  {
+    "serviceName": "order-service",
+    "name": "httpinventory.Reserve",
+    "kind": "SPAN_KIND_INTERNAL",
+    "startTime": "2026-11-29T09:10:27.894863632Z",
+    "status.code": 0,
+    "span.attributes.error@type": null,
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-service",
     "name": "HTTP POST",
     "kind": "SPAN_KIND_CLIENT",
-    "startTime": "2026-11-27T16:37:41.073402811Z",
+    "startTime": "2026-11-29T09:10:27.894993757Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "inventory-service",
     "name": "POST /inventory/reserve",
     "kind": "SPAN_KIND_SERVER",
-    "startTime": "2026-11-27T16:37:41.073530270Z",
+    "startTime": "2026-11-29T09:10:27.895772593Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": "cust-poison"
+  },
+  {
+    "serviceName": "inventory-service",
+    "name": "reserve stock",
+    "kind": "SPAN_KIND_INTERNAL",
+    "startTime": "2026-11-29T09:10:27.896112845Z",
+    "status.code": 0,
+    "span.attributes.error@type": null,
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
+  },
+  {
+    "serviceName": "inventory-service",
+    "name": "memstock.Take",
+    "kind": "SPAN_KIND_INTERNAL",
+    "startTime": "2026-11-29T09:10:27.896117928Z",
+    "status.code": 0,
+    "span.attributes.error@type": null,
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
+  },
+  {
+    "serviceName": "order-service",
+    "name": "httppayment.Charge",
+    "kind": "SPAN_KIND_INTERNAL",
+    "startTime": "2026-11-29T09:10:27.897025140Z",
+    "status.code": 0,
+    "span.attributes.error@type": null,
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-service",
     "name": "HTTP POST",
     "kind": "SPAN_KIND_CLIENT",
-    "startTime": "2026-11-27T16:37:41.073690937Z",
+    "startTime": "2026-11-29T09:10:27.897062473Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "payment-service",
     "name": "POST /payments/charge",
     "kind": "SPAN_KIND_SERVER",
-    "startTime": "2026-11-27T16:37:41.074191313Z",
+    "startTime": "2026-11-29T09:10:27.899181148Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": "cust-poison"
+  },
+  {
+    "serviceName": "payment-service",
+    "name": "charge payment",
+    "kind": "SPAN_KIND_INTERNAL",
+    "startTime": "2026-11-29T09:10:27.899507982Z",
+    "status.code": 0,
+    "span.attributes.error@type": null,
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": "cust-poison"
+  },
+  {
+    "serviceName": "order-service",
+    "name": "kafkaevents.PublishOrderEvent",
+    "kind": "SPAN_KIND_INTERNAL",
+    "startTime": "2026-11-29T09:10:27.899833984Z",
+    "status.code": 0,
+    "span.attributes.error@type": null,
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-service",
     "name": "send order.events",
     "kind": "SPAN_KIND_PRODUCER",
-    "startTime": "2026-11-27T16:37:41.074352147Z",
+    "startTime": "2026-11-29T09:10:27.899871234Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": "order.events"
+    "span.attributes.messaging@destination@name": "order.events",
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-consumer",
     "name": "process order.events",
     "kind": "SPAN_KIND_CONSUMER",
-    "startTime": "2026-11-27T16:37:41.075853859Z",
+    "startTime": "2026-11-29T09:10:27.906161424Z",
     "status.code": 2,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": "order.events"
+    "span.attributes.messaging@destination@name": "order.events",
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-consumer",
     "name": "attempt 1",
     "kind": "SPAN_KIND_INTERNAL",
-    "startTime": "2026-11-27T16:37:41.075857234Z",
+    "startTime": "2026-11-29T09:10:27.906168008Z",
     "status.code": 2,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
+  },
+  {
+    "serviceName": "order-consumer",
+    "name": "handle order event",
+    "kind": "SPAN_KIND_INTERNAL",
+    "startTime": "2026-11-29T09:10:27.906196383Z",
+    "status.code": 2,
+    "span.attributes.error@type": null,
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
+  },
+  {
+    "serviceName": "order-consumer",
+    "name": "postgres.Save",
+    "kind": "SPAN_KIND_INTERNAL",
+    "startTime": "2026-11-29T09:10:27.906211008Z",
+    "status.code": 2,
+    "span.attributes.error@type": null,
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-consumer",
     "name": "pool.acquire",
     "kind": "SPAN_KIND_CLIENT",
-    "startTime": "2026-11-27T16:37:41.075878150Z",
+    "startTime": "2026-11-29T09:10:27.906221424Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-consumer",
     "name": "BEGIN",
     "kind": "SPAN_KIND_CLIENT",
-    "startTime": "2026-11-27T16:37:41.075976276Z",
+    "startTime": "2026-11-29T09:10:27.906239008Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-consumer",
     "name": "INSERT",
     "kind": "SPAN_KIND_CLIENT",
-    "startTime": "2026-11-27T16:37:41.076068026Z",
+    "startTime": "2026-11-29T09:10:27.906677009Z",
     "status.code": 2,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-consumer",
     "name": "ROLLBACK",
     "kind": "SPAN_KIND_CLIENT",
-    "startTime": "2026-11-27T16:37:41.076460402Z",
+    "startTime": "2026-11-29T09:10:27.907198553Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": null
+    "span.attributes.messaging@destination@name": null,
+    "span.attributes.customer@id": null
   },
   {
     "serviceName": "order-consumer",
     "name": "send order.events.dlq",
     "kind": "SPAN_KIND_PRODUCER",
-    "startTime": "2026-11-27T16:37:41.076878569Z",
+    "startTime": "2026-11-29T09:10:27.907416471Z",
     "status.code": 0,
     "span.attributes.error@type": null,
-    "span.attributes.messaging@destination@name": "order.events.dlq"
+    "span.attributes.messaging@destination@name": "order.events.dlq",
+    "span.attributes.customer@id": null
   }
 ]

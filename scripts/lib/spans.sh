@@ -36,34 +36,48 @@ missing_spans() {
 expect_happy() {
   printf '%s\n' \
     'order-service|^place order$|ok' \
+    'order-service|^httpinventory.Reserve$|ok' \
     'inventory-service|^POST /inventory/reserve$|ok|customer.id=cust-1' \
+    'inventory-service|^reserve stock$|ok' \
+    'inventory-service|^memstock.Take$|ok' \
+    'order-service|^httppayment.Charge$|ok' \
     'payment-service|^POST /payments/charge$|ok' \
+    'payment-service|^charge payment$|ok' \
+    'order-service|^kafkaevents.PublishOrderEvent$|ok' \
     'order-consumer|^process order.events$|ok' \
+    'order-consumer|^handle order event$|ok' \
+    'order-consumer|^postgres.Save$|ok' \
     'order-consumer|^INSERT|ok' \
     'order-consumer|^COMMIT$|ok'
 }
 expect_out_of_stock() {
   printf '%s\n' \
     'inventory-service|^POST /inventory/reserve$|error' \
+    'inventory-service|^reserve stock$|error' \
+    'inventory-service|^memstock.Take$|error' \
     'order-service|^send order.events$|ok|messaging.destination=order.events' \
     'order-consumer|^process order.events$|ok'
 }
 expect_declined() {
   printf '%s\n' \
     'payment-service|^POST /payments/charge$|error' \
+    'payment-service|^charge payment$|error' \
     'order-service|^compensate order$|ok' \
     'inventory-service|^POST /inventory/release$|ok' \
+    'inventory-service|^memstock.Return$|ok' \
     'order-service|^send order.events$|ok|messaging.destination=order.events'
 }
 expect_timeout() {
   printf '%s\n' \
     'order-service|^HTTP POST$|error|error.type=context.deadlineExceededError' \
+    'order-service|^httppayment.Charge$|error' \
     'order-service|^compensate order$|ok' \
     'inventory-service|^POST /inventory/release$|ok'
 }
 expect_poison() {
   printf '%s\n' \
     'order-consumer|^process order.events$|error' \
+    'order-consumer|^postgres.Save$|error' \
     'order-consumer|^send order.events.dlq$|ok|messaging.destination=order.events.dlq'
 }
 expect_flaky() {
@@ -71,6 +85,7 @@ expect_flaky() {
     'order-consumer|^attempt 1$|error' \
     'order-consumer|^attempt 2$|error' \
     'order-consumer|^attempt 3$|ok' \
+    'order-consumer|^handle order event$|error' \
     'order-consumer|^INSERT|ok'
 }
 

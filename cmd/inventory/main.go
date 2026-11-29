@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/F9Uf/poc-distributed-tracing/internal/inventory"
 	"github.com/F9Uf/poc-distributed-tracing/internal/inventory/memstock"
 	"github.com/F9Uf/poc-distributed-tracing/internal/platform/env"
@@ -47,7 +49,7 @@ func run() error {
 	svc := inventory.NewService(memstock.New(map[string]int{
 		"SKU-001":  1000, // ample stock
 		"SKU-RARE": 1,    // out of stock after one unit
-	}))
+	}), otel.Tracer(serviceName))
 	addr := ":" + env.Or("PORT", "8081")
 	slog.Info("starting", "service", serviceName, "addr", addr)
 	err = httpserver.Run(ctx, newRouter(svc, nil), addr)

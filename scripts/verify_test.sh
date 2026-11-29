@@ -15,8 +15,8 @@ run() { # scenario
 }
 for s in happy out_of_stock declined timeout poison flaky; do check "$s fixture meets expectations" 0 "$(run "$s")"; done
 # negative: a scenario's expectations must not pass on another scenario's trace
-check "happy expectations fail on poison trace" 4 "$(missing_spans "$(cat testdata/poison.json)" < <(expect_happy))"
-check "flaky expectations fail on happy trace" 3 "$(missing_spans "$(cat testdata/happy.json)" < <(expect_flaky))"
+check "happy expectations fail on poison trace" 6 "$(missing_spans "$(cat testdata/poison.json)" < <(expect_happy))"
+check "flaky expectations fail on happy trace" 4 "$(missing_spans "$(cat testdata/happy.json)" < <(expect_flaky))"
 check "missing service reported" 1 "$(missing_services "$(cat testdata/out_of_stock.json)" order-service inventory-service payment-service order-consumer)"
 # customer.id baggage must be readable in inventory-service (#2)
 nocust=$(jq 'map(del(.["span.attributes.customer@id"]))' testdata/happy.json)

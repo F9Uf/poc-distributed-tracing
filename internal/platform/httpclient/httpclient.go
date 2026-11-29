@@ -14,6 +14,8 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/F9Uf/poc-distributed-tracing/internal/platform/tracing"
 )
 
 // Client posts JSON to one base URL. It sets no timeout of its own: callers
@@ -21,6 +23,7 @@ import (
 type Client struct {
 	baseURL string
 	http    *http.Client
+	tp      trace.TracerProvider // nil: global
 }
 
 // Option configures a Client.
@@ -57,8 +60,14 @@ func New(baseURL string, opts ...Option) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		http:    &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport, tOpts...)},
+		tp:      o.tp,
 	}
 }
+
+// Tracer returns a tracer named scope from the provider this client was built
+// with (WithTracerProvider, or the global one), so the adapter wrapping the
+// client can record its own span around the HTTP client span.
+func (c *Client) Tracer(scope string) trace.Tracer { return tracing.Tracer(c.tp, scope) }
 
 // PostJSON sends body as JSON to path and returns the response status code.
 // The response body is drained and discarded. A transport error (including a

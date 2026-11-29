@@ -7,6 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace/noop"
+
 	"github.com/F9Uf/poc-distributed-tracing/internal/consumer"
 )
 
@@ -15,6 +20,8 @@ type fakeRepo struct {
 	saved []consumer.Record
 	err   error
 }
+
+var testTracer = noop.NewTracerProvider().Tracer("test")
 
 func (f *fakeRepo) Save(_ context.Context, r consumer.Record) error {
 	if f.err != nil {
@@ -43,7 +50,7 @@ func createdEvent() consumer.Event {
 
 func TestOrderCreatedIsPersistedAsConfirmedOrderWithItsEvent(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := consumer.NewService(repo)
+	svc := consumer.NewService(repo, testTracer)
 
 	if err := svc.HandleOrderEvent(context.Background(), createdEvent()); err != nil {
 		t.Fatalf("HandleOrderEvent: %v", err)
@@ -69,7 +76,7 @@ func TestOrderCreatedIsPersistedAsConfirmedOrderWithItsEvent(t *testing.T) {
 
 func TestOrderFailedIsPersistedAsFailedOrder(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := consumer.NewService(repo)
+	svc := consumer.NewService(repo, testTracer)
 	e := createdEvent()
 	e.Type = "order.failed"
 	e.Reason = "out_of_stock"
@@ -98,7 +105,7 @@ func TestUnknownOrIncompleteEventIsRejectedAsInvalidWithoutSaving(t *testing.T) 
 			e := createdEvent()
 			mutate(&e)
 
-			err := consumer.NewService(repo).HandleOrderEvent(context.Background(), e)
+			err := consumer.NewService(repo, testTracer).HandleOrderEvent(context.Background(), e)
 			if !errors.Is(err, consumer.ErrInvalidEvent) {
 				t.Fatalf("err = %v, want ErrInvalidEvent", err)
 			}
@@ -111,7 +118,7 @@ func TestUnknownOrIncompleteEventIsRejectedAsInvalidWithoutSaving(t *testing.T) 
 
 func TestRepositoryFailureIsReturned(t *testing.T) {
 	boom := errors.New("check constraint violated")
-	err := consumer.NewService(&fakeRepo{err: boom}).HandleOrderEvent(context.Background(), createdEvent())
+	err := consumer.NewService(&fakeRepo{err: boom}, testTracer).HandleOrderEvent(context.Background(), createdEvent())
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want it to wrap %v", err, boom)
 	}
@@ -127,5 +134,21 @@ func TestOnlyInvalidAndRejectedEventsArePermanentFailures(t *testing.T) {
 		if got := consumer.IsPermanent(err); got != want {
 			t.Errorf("IsPermanent(%v) = %v, want %v", err, got, want)
 		}
+	}
+}
+
+func TestHandleOrderEventRecordsServiceSpan(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	boom := errors.New("db down")
+
+	_ = consumer.NewService(&fakeRepo{err: boom}, tp.Tracer("test")).HandleOrderEvent(context.Background(), createdEvent())
+
+	spans := rec.Ended()
+	if len(spans) != 1 || spans[0].Name() != "handle order event" {
+		t.Fatalf("spans = %v, want one \"handle order event\"", spans)
+	}
+	if spans[0].Status().Code != codes.Error {
+		t.Errorf("status = %v, want Error", spans[0].Status().Code)
 	}
 }

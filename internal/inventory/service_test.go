@@ -5,12 +5,14 @@ import (
 	"errors"
 	"testing"
 
+	"go.opentelemetry.io/otel/trace/noop"
+
 	"github.com/F9Uf/poc-distributed-tracing/internal/inventory"
 	"github.com/F9Uf/poc-distributed-tracing/internal/inventory/memstock"
 )
 
 func newService() *inventory.Service {
-	return inventory.NewService(memstock.New(map[string]int{"SKU-001": 1000, "SKU-RARE": 1}))
+	return inventory.NewService(memstock.New(map[string]int{"SKU-001": 1000, "SKU-RARE": 1}), noop.NewTracerProvider().Tracer("test"))
 }
 
 func TestReserveDecrementsStock(t *testing.T) {
